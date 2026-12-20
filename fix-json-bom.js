@@ -1,4 +1,4 @@
-﻿const fs=require('fs');
+const fs=require('fs');
 for(const f of ['package.json','app.json','eas.json','tsconfig.json']){
  const p='F:/Lenovo/ai-studio-ios/'+f;
  let s=fs.readFileSync(p,'utf8');

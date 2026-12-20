@@ -1,15 +1,60 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { extractGeminiImageUrl } from './image-response';
+import {
+  describeImageModel,
+  effectiveImageSize,
+  formatFromMime,
+  formatMime,
+  inferImageProtocol,
+  isImageModelId,
+  modelChipLabel,
+  providerLabel,
+  clampGifFrames,
+  clampGifFrameMs,
+  type ImageFormat,
+  type ImageProtocol,
+} from './models';
+import {
+  ApiError,
+  describeHttpStatus,
+  localizeError,
+  withDevDetail,
+} from './messages';
+
+// 协议类型与推断逻辑的唯一事实来源在 ./models（供应商登记表），这里只做转出，
+// 避免 App 层同时从两个模块导入同一个类型。
+export type { ImageProtocol } from './models';
+// 清晰度换算同样只从一处出口暴露，App 层不必知道 Gemini 的 1K/2K/4K 细节。
+export { effectiveImageSize } from './models';
+export { inferImageProtocol } from './models';
+// 输出格式（PNG / JPG / GIF / SVG）相关工具统一从 models 转出，App 层只从本模块导入。
+export type { ImageFormat } from './models';
+export {
+  IMAGE_FORMAT_OPTIONS,
+  GIF_FRAME_CHOICES,
+  GIF_DELAY_CHOICES_MS,
+  clampGifFrames,
+  clampGifFrameMs,
+  formatMime,
+  formatExtension,
+  formatLabel,
+  formatFromMime,
+  formatFromFilename,
+  detectImageFormatFromBase64,
+  looksLikeHtmlBase64,
+} from './models';
 
 export const DEFAULT_API_BASE = 'https://pucoding.com';
-export const DEFAULT_IMAGE_MODEL = 'gpt-image-2.5-flare';
-export const DEFAULT_ASSISTANT_MODEL = 'claude-sonnet-4-6';
-
-// GPT Image 2.5（2026-09-08 发布）拆成两个模型 ID：
-// - flare：小模型，速度快，官方推荐大多数应用的默认选择
-// - sunburst：基础模型，画质与编辑精度更高，生成更慢
-// 二者与 gpt-image-2 共用同一组端点，主要差异是新增 xhigh/max 画质档位与自定义尺寸规则。
+export const DEFAULT_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
+// GPT Image 2.6（2026-11-04 发布）拆成两个模型 ID：
+// - flare：小模型，速度快，官方建议新流程先试
+// - sunburst：基础模型，细节、版式与编辑精度更高
+// 两者都支持 /v1/images/generations 与 /v1/images/edits，并新增 output_format
+// 的 gif / svg 取值（gif 另带 frame_count / frame_duration_ms；svg 仅 generations）。
+// 2.5 及更早型号仍共用同一组端点，但没有 gif / svg 输出。
 export const IMAGE_MODEL_PRESETS = [
+  { id: 'gpt-image-2.6-sunburst', label: '2.6 Sunburst · 质' },
+  { id: 'gpt-image-2.6-flare', label: '2.6 Flare · 快' },
   { id: 'gpt-image-2.5-flare', label: '2.5 Flare · 快' },
   { id: 'gpt-image-2.5-sunburst', label: '2.5 Sunburst · 质' },
   { id: 'gpt-image-2', label: 'Image 2 · 旧版' },
@@ -19,58 +64,94 @@ export const IMAGE_MODEL_PRESETS = [
 export const IMAGE_QUALITY_OPTIONS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const DEFAULT_IMAGE_QUALITY: (typeof IMAGE_QUALITY_OPTIONS)[number] = 'auto';
 
-export type AssistantResult = { message: string; chips: string[]; model?: string };
-export type GenerateResult = { id?: string; type: 'image'; url: string; localUri?: string; prompt?: string; revised_prompt?: string; elapsed?: number; createdAt?: number };
+export type GenerateResult = { id?: string; type: 'image'; url: string; localUri?: string; prompt?: string; revised_prompt?: string; elapsed?: number; createdAt?: number; format?: ImageFormat; mimeType?: string };
 // 生图协议：openai = OpenAI 兼容 Images API（GPT / Grok / 各类中转），
 // gemini = Google generateContent / inlineData（gemini-*-image、imagen 系列）。
-export type ImageProtocol = 'openai' | 'gemini';
 export type ImageModelOption = { id: string; protocol: ImageProtocol };
-export type DirectApiConfig = { apiBase: string; apiKey: string; imageModel: string; assistantModel: string; imageProtocol?: ImageProtocol };
+export type DirectApiConfig = { apiBase: string; apiKey: string; imageModel: string; imageProtocol?: ImageProtocol };
 export type RefImage = { name: string; uri: string; mimeType?: string };
 
-// 模型品牌归类：用于主页创作工具的 GPT / Grok / Gemini 标签与配色。
-export type ImageModelBrand = 'gpt' | 'grok' | 'gemini' | 'custom';
-export function imageModelBrand(model?: string): ImageModelBrand {
-  const m = String(model || '').toLowerCase();
-  if (/gpt-image|gpt-4o|dall-e|dalle|openai/.test(m)) return 'gpt';
-  if (m.includes('grok')) return 'grok';
-  if (/gemini|imagen/.test(m)) return 'gemini';
-  return 'custom';
-}
+// 未显式记录协议时按模型名推断：判定逻辑见 ./models 的供应商登记表。
+export { describeImageModel, providerLabel };
 
-// 未显式记录协议时按模型名推断：gemini / imagen 走 Gemini 协议，其余走 OpenAI 兼容。
-export function inferImageProtocol(model?: string): ImageProtocol {
-  return /gemini|imagen/i.test(String(model || '')) ? 'gemini' : 'openai';
-}
-
-// 主页模型 chip 的短标签：把长模型 ID 压成 “GPT Flare / Grok 2 Image / Gemini 2.5 Flash”。
+// 主页模型 chip 的短标签，实现见 ./models（按供应商 + 版本压缩长 id）。
 export function imageModelChipLabel(model: string): string {
-  const m = String(model || '').toLowerCase();
-  if (m.includes('gpt-image')) {
-    if (m.includes('flare')) return 'GPT Flare';
-    if (m.includes('sunburst')) return 'GPT Sunburst';
-    if (m.includes('2.5')) return 'GPT 2.5';
-    if (m.includes('2')) return 'GPT Image 2';
-    return 'GPT Image';
-  }
-  if (m.includes('grok')) {
-    const v = m.match(/grok-?([0-9][\w.]*)/);
-    const flavor = /image|imagine/.test(m) ? ' Image' : '';
-    return `Grok ${v?.[1] || ''}${flavor}`.replace(/\s+/g, ' ').trim();
-  }
-  if (m.includes('gemini')) {
-    const v = m.match(/gemini-?([0-9][\w.]*)/);
-    const flavor = /flash/.test(m) ? ' Flash' : /pro/.test(m) ? ' Pro' : '';
-    return `Gemini ${v?.[1] || ''}${flavor}`.replace(/\s+/g, ' ').trim();
-  }
-  if (m.includes('imagen')) {
-    const v = m.match(/imagen-?([0-9][\w.]*)/);
-    return `Imagen ${v?.[1] || ''}`.replace(/\s+/g, ' ').trim();
-  }
-  return model.length > 16 ? model.slice(0, 15) + '…' : model;
+  return modelChipLabel(model);
 }
 
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
+
+/** 判断任意值是否为普通对象（排除 null 与数组） */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 非对象统一收敛为空对象，避免层层判空；不改变原始值语义 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+/** 非数组统一收敛为空数组 */
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** 从任意抛出值里安全取字段：错误对象不一定是 Error 实例，也可能是字符串/普通对象 */
+function errorField(error: unknown, key: string): unknown {
+  return isRecord(error) ? error[key] : undefined;
+}
+
+/** 从任意错误中提取 ApiError 兼容的 status / raw，非预期类型一律丢弃 */
+function errorInit(error: unknown): { status?: number; raw?: string } {
+  const status = errorField(error, 'status');
+  const raw = errorField(error, 'raw');
+  return {
+    status: typeof status === 'number' ? status : undefined,
+    raw: typeof raw === 'string' ? raw : undefined,
+  };
+}
+
+function readJsonBody(text: string): Json {
+  if (!text) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : { raw: text };
+  } catch {
+    return { raw: text };
+  }
+}
+
+/** 从响应体里取服务端错误原文，只用于内部判定与开发期排查 */
+function serverErrorText(json: Json): string {
+  const err = json?.error;
+  if (typeof err === 'string') return err;
+  if (err && typeof err === 'object') {
+    const record = asRecord(err);
+    return String(record.message || record.code || JSON.stringify(err));
+  }
+  return typeof json?.raw === 'string' ? json.raw : '';
+}
+
+/**
+ * 统一构造接口错误：message 是中文（可直接弹给用户），
+ * raw 保留服务端原文，供"是否切换下一个端点"这类机器判定使用。
+ */
+function badResponseError(res: Response, json: Json): ApiError {
+  const raw = serverErrorText(json);
+  const endpointMissing =
+    res.status === 404 ||
+    res.status === 405 ||
+    res.status === 501 ||
+    /404|not found|invalid url|unsupported|not compatible|not support/i.test(raw);
+  const message = raw
+    ? localizeError({ message: raw, status: res.status })
+    : describeHttpStatus(res.status);
+  return new ApiError(withDevDetail(message, raw), {
+    status: res.status,
+    raw,
+    endpointMissing,
+  });
+}
 
 // 本地 AI Studio 生图慢，默认 fetch 走系统 60s 超时会被掐断。
 // 统一拉满到 300s；测试连接等轻量请求另传短超时（快速失败）。
@@ -87,10 +168,12 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   else externalSignal?.addEventListener('abort', abortFromExternal);
   try {
     return await fetch(url, { ...fetchOptions, signal: controller.signal });
-  } catch (e: any) {
-    if (e?.name === 'AbortError') {
-      if (externalSignal?.aborted) throw new Error('已取消生成。cancelled');
-      throw new Error(`请求超时（已等待 ${Math.round(timeoutMs / 1000)} 秒），请检查本地服务或稍后重试。timeout`);
+  } catch (e: unknown) {
+    if (errorField(e, 'name') === 'AbortError') {
+      if (externalSignal?.aborted) throw new ApiError('已取消生成');
+      throw new ApiError(
+        `请求超时（已等待 ${Math.round(timeoutMs / 1000)} 秒），请检查网络或稍后重试`,
+      );
     }
     throw e;
   } finally {
@@ -137,14 +220,14 @@ async function readAsBase64(uri: string): Promise<string> {
   }
 }
 
-function firstString(...values: any[]): string {
+function firstString(...values: unknown[]): string {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) return value.trim();
     if (Array.isArray(value)) {
       const nested = firstString(...value);
       if (nested) return nested;
     }
-    if (value && typeof value === 'object') {
+    if (isRecord(value)) {
       const nested = firstString(
         value.text,
         value.content,
@@ -164,7 +247,7 @@ function firstString(...values: any[]): string {
   return '';
 }
 
-function normalizeMaybeBase64(value: string) {
+function normalizeMaybeBase64(value: string, format?: ImageFormat) {
   if (!value) return '';
   const trimmed = value.trim();
   const jsonLike = trimmed.startsWith('{') || trimmed.startsWith('[');
@@ -173,18 +256,12 @@ function normalizeMaybeBase64(value: string) {
   if (trimmed.startsWith('//')) return `https:${trimmed}`;
   if (trimmed.startsWith('/')) return trimmed;
   if (/^[A-Za-z0-9+/=\r\n]+$/.test(trimmed) && trimmed.length > 100) {
-    return 'data:image/png;base64,' + trimmed.replace(/\s+/g, '');
+    return `data:${formatMime(format)};base64,` + trimmed.replace(/\s+/g, '');
   }
   return trimmed;
 }
 
-function parseJsonText(value: string): any {
-  const trimmed = value.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim();
-  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return null;
-  try { return JSON.parse(trimmed); } catch { return null; }
-}
-
-function deepFindByKeys(value: any, keys: string[], seen = new Set<any>()): string {
+function deepFindByKeys(value: unknown, keys: string[], seen = new Set<object>()): string {
   if (!value) return '';
   if (typeof value === 'string') return '';
   if (typeof value !== 'object') return '';
@@ -197,24 +274,25 @@ function deepFindByKeys(value: any, keys: string[], seen = new Set<any>()): stri
     }
     return '';
   }
+  const record = value as Record<string, unknown>;
   for (const key of keys) {
-    const candidate = value[key];
+    const candidate = record[key];
     if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
   }
-  for (const key of Object.keys(value)) {
-    const found = deepFindByKeys(value[key], keys, seen);
+  for (const key of Object.keys(record)) {
+    const found = deepFindByKeys(record[key], keys, seen);
     if (found) return found;
   }
   return '';
 }
 
-function contentText(value: any): string {
+function contentText(value: unknown): string {
   if (!value) return '';
   if (typeof value === 'string') return value.trim();
   if (Array.isArray(value)) {
     return value.map(contentText).filter(Boolean).join('\n').trim();
   }
-  if (typeof value === 'object') {
+  if (isRecord(value)) {
     return firstString(
       value.text,
       value.content,
@@ -222,7 +300,7 @@ function contentText(value: any): string {
       value.message,
       value.value,
       value.response_text,
-      value.delta?.content,
+      asRecord(value.delta).content,
     ) || '';
   }
   return '';
@@ -237,160 +315,51 @@ async function apiPost(config: DirectApiConfig, path: string, body: unknown, sig
     signal,
   });
   const text = await res.text();
-  let json: any = {};
-  try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = { raw: text };
-  }
-  if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
-  return json as Json;
+  const json = readJsonBody(text);
+  if (!res.ok || json.error) throw badResponseError(res, json);
+  return json;
 }
 
-function extractTextResponse(raw: any): string {
-  const direct = firstString(
-    raw?.output_text,
-    raw?.text,
-    raw?.optimized,
-    raw?.result,
-    raw?.content_text,
-    raw?.response_text,
-    raw?.data?.optimized,
-    raw?.data?.result,
-    raw?.data?.text,
-    raw?.data?.content,
-    raw?.data?.output_text,
-    raw?.data?.message,
-    raw?.data?.choices?.[0]?.message?.content,
-    raw?.data?.choices?.[0]?.text,
-    raw?.choices?.[0]?.message?.content,
-    raw?.choices?.[0]?.text,
-    raw?.choices?.[0]?.delta?.content,
-    raw?.choices?.[0]?.content,
-  );
-  if (direct) {
-    const parsed = parseJsonText(direct);
-    if (parsed) return extractTextResponse(parsed) || direct;
-    return direct;
-  }
-
-  const deep = deepFindByKeys(raw, ['optimized', 'result', 'output_text', 'text', 'content', 'message', 'response_text']);
-  if (deep) {
-    const parsed = parseJsonText(deep);
-    if (parsed) return extractTextResponse(parsed) || deep;
-    return deep;
-  }
-
-  const output = raw?.output;
-  if (Array.isArray(output)) {
-    for (const item of output) {
-      const content = item?.content;
-      if (Array.isArray(content)) {
-        for (const part of content) {
-          const text = firstString(part?.text, part?.content, part?.output_text);
-          if (text) return text;
-        }
-      }
-      const text = firstString(item?.text, item?.content, item?.output_text);
-      if (text) return text;
-    }
-  }
-
-  const response = raw?.response;
-  if (response) {
-    const text: string = extractTextResponse(response);
-    if (text) return text;
-  }
-
-  return '';
-}
-
-async function requestAssistantText(config: DirectApiConfig, system: string, user: string) {
-  const baseUrl = normalizeBaseUrl(config.apiBase);
-  const attempts = [
-    {
-      path: '/v1/chat/completions',
-      body: {
-        model: config.assistantModel,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-        temperature: 0.45,
-        max_tokens: 700,
-      },
-    },
-    {
-      path: '/v1/responses',
-      body: {
-        model: config.assistantModel,
-        input: `${system}\n\n${user}`,
-        temperature: 0.45,
-        max_output_tokens: 700,
-      },
-    },
-  ];
-
-  let lastErr = '';
-  for (const attempt of attempts) {
-    try {
-      const res = await fetchWithTimeout(`${baseUrl}${attempt.path}`, {
-        method: 'POST',
-        headers: headersFor(config),
-        body: JSON.stringify(attempt.body),
-      });
-      const text = await res.text();
-      let json: any = {};
-      try {
-        json = text ? JSON.parse(text) : {};
-      } catch {
-        json = { raw: text };
-      }
-      if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
-      const extracted = extractTextResponse(json);
-      if (extracted) return extracted;
-      throw new Error('未返回可用文本');
-    } catch (e: any) {
-      lastErr = String(e?.message || e);
-      if (!/chat\/completions|responses|unsupported|not found|404|invalid|not compatible|not support/i.test(lastErr)) throw e;
-    }
-  }
-  throw new Error(lastErr || 'Assistant API failed');
-}
-
-function asImageUrl(item: any): string {
+function asImageUrl(item: unknown, format?: ImageFormat): string {
   if (!item) return '';
   if (typeof item === 'string') {
-    return normalizeMaybeBase64(item);
+    return normalizeMaybeBase64(item, format);
   }
-  if (typeof item.url === 'string' && item.url) return normalizeMaybeBase64(item.url);
-  if (typeof item.image_url === 'string' && item.image_url) return normalizeMaybeBase64(item.image_url);
-  if (typeof item.image === 'string' && item.image) return asImageUrl(item.image);
-  if (typeof item.b64_json === 'string' && item.b64_json) return `data:image/png;base64,${item.b64_json}`;
-  if (typeof item.base64 === 'string' && item.base64) return `data:image/png;base64,${item.base64}`;
-  if (typeof item.png_base64 === 'string' && item.png_base64) return `data:image/png;base64,${item.png_base64}`;
+  if (!isRecord(item)) return '';
+  if (typeof item.url === 'string' && item.url) return normalizeMaybeBase64(item.url, format);
+  if (typeof item.image_url === 'string' && item.image_url) return normalizeMaybeBase64(item.image_url, format);
+  if (typeof item.image === 'string' && item.image) return asImageUrl(item.image, format);
+  const mime = formatMime(format);
+  if (typeof item.b64_json === 'string' && item.b64_json) return `data:${mime};base64,${item.b64_json}`;
+  if (typeof item.base64 === 'string' && item.base64) return `data:${mime};base64,${item.base64}`;
+  if (typeof item.png_base64 === 'string' && item.png_base64) return `data:${mime};base64,${item.png_base64}`;
   return '';
 }
 
-function pickImageCandidate(raw: any) {
-  const pools = [
-    raw?.data,
-    raw?.images,
-    raw?.output,
-    raw?.results,
-    raw?.result?.images,
-    raw?.result,
-    raw?.image,
+function pickImageCandidate(raw: unknown, format?: ImageFormat) {
+  const record = asRecord(raw);
+  const result = asRecord(record.result);
+  const pools: unknown[] = [
+    record.data,
+    record.images,
+    record.output,
+    record.results,
+    result.images,
+    record.result,
+    record.image,
   ];
   for (const pool of pools) {
     if (Array.isArray(pool)) {
       for (const item of pool) {
-        const url = asImageUrl(item);
+        const url = asImageUrl(item, format);
         if (url) return { item, url };
       }
     } else if (pool) {
-      const url = asImageUrl(pool);
+      const url = asImageUrl(pool, format);
       if (url) return { item: pool, url };
     }
   }
-  const direct = asImageUrl(raw);
+  const direct = asImageUrl(raw, format);
   if (direct) return { item: raw, url: direct };
   return null;
 }
@@ -416,102 +385,114 @@ function sizeValue(size: string, resolution = 'std') {
   return tier[size] || tier['1:1'];
 }
 
-function imageUrlFromResponse(data: Json) {
+function imageUrlFromResponse(data: Json, format?: ImageFormat) {
   const deep = deepFindByKeys(data, ['url', 'image_url', 'imageUrl', 'image', 'b64_json', 'base64', 'png_base64']);
-  if (deep) return normalizeMaybeBase64(deep);
+  if (deep) return normalizeMaybeBase64(deep, format);
+  // 各种中转网关的返回结构差异很大，这里把嵌套层级摊平成局部变量再逐个取值，
+  // 取值顺序与改造前完全一致；非对象/非数组一律按空处理。
+  const body = asRecord(data.data);
+  const bodyFirst = asRecord(asArray(data.data)[0]);
+  const bodyFirstContent = asRecord(asArray(bodyFirst.content)[0]);
+  const imagesFirst = asRecord(asArray(data.images)[0]);
+  const outputFirst = asRecord(asArray(data.output)[0]);
+  const outputFirstContent = asRecord(asArray(outputFirst.content)[0]);
+  const response = asRecord(data.response);
+  const responseOutputFirst = asRecord(asArray(response.output)[0]);
+  const responseOutputFirstContent = asRecord(asArray(responseOutputFirst.content)[0]);
+  const choiceFirst = asRecord(asArray(data.choices)[0]);
   const direct = firstString(
-    data?.url,
-    data?.image,
-    data?.image_url,
-    data?.imageUrl,
-    data?.output,
-    data?.result,
-    data?.content,
-    data?.output_text,
-    data?.response,
-    data?.data?.url,
-    data?.data?.image,
-    data?.data?.image_url,
-    data?.data?.imageUrl,
-    data?.data?.output,
-    data?.data?.result,
-    data?.data?.content,
-    data?.data?.output_text,
-    data?.data?.response,
-    data?.data?.[0]?.url,
-    data?.data?.[0]?.image,
-    data?.data?.[0]?.image_url,
-    data?.data?.[0]?.b64_json,
-    data?.data?.[0]?.base64,
-    data?.data?.[0]?.png_base64,
-    data?.data?.[0]?.content?.[0]?.text,
-    data?.data?.[0]?.content?.[0]?.output_text,
-    data?.images?.[0]?.url,
-    data?.images?.[0]?.image_url,
-    data?.images?.[0]?.b64_json,
-    data?.images?.[0]?.base64,
-    data?.output?.[0]?.url,
-    data?.output?.[0]?.image_url,
-    data?.output?.[0]?.b64_json,
-    data?.output?.[0]?.base64,
-    data?.output?.[0]?.content?.[0]?.text,
-    data?.output?.[0]?.content?.[0]?.output_text,
-    data?.response?.output?.[0]?.content?.[0]?.text,
-    data?.response?.output?.[0]?.content?.[0]?.output_text,
-    data?.response?.output_text,
-    data?.choices?.[0]?.message?.content,
-    data?.choices?.[0]?.text,
-    data?.choices?.[0]?.delta?.content,
-    data?.choices?.[0]?.content,
+    data.url,
+    data.image,
+    data.image_url,
+    data.imageUrl,
+    data.output,
+    data.result,
+    data.content,
+    data.output_text,
+    data.response,
+    body.url,
+    body.image,
+    body.image_url,
+    body.imageUrl,
+    body.output,
+    body.result,
+    body.content,
+    body.output_text,
+    body.response,
+    bodyFirst.url,
+    bodyFirst.image,
+    bodyFirst.image_url,
+    bodyFirst.b64_json,
+    bodyFirst.base64,
+    bodyFirst.png_base64,
+    bodyFirstContent.text,
+    bodyFirstContent.output_text,
+    imagesFirst.url,
+    imagesFirst.image_url,
+    imagesFirst.b64_json,
+    imagesFirst.base64,
+    outputFirst.url,
+    outputFirst.image_url,
+    outputFirst.b64_json,
+    outputFirst.base64,
+    outputFirstContent.text,
+    outputFirstContent.output_text,
+    responseOutputFirstContent.text,
+    responseOutputFirstContent.output_text,
+    response.output_text,
+    asRecord(choiceFirst.message).content,
+    choiceFirst.text,
+    asRecord(choiceFirst.delta).content,
+    choiceFirst.content,
   );
   if (!direct) return '';
-  return normalizeMaybeBase64(contentText(direct) || direct);
+  return normalizeMaybeBase64(contentText(direct) || direct, format);
 }
 
 function revisedPromptFromResponse(data: Json) {
+  const body = asRecord(data.data);
+  const response = asRecord(data.response);
   return firstString(
-    data?.revised_prompt,
-    data?.revisedPrompt,
-    data?.prompt,
-    data?.data?.revised_prompt,
-    data?.data?.revisedPrompt,
-    data?.response?.revised_prompt,
-    data?.response?.prompt,
+    data.revised_prompt,
+    data.revisedPrompt,
+    data.prompt,
+    body.revised_prompt,
+    body.revisedPrompt,
+    response.revised_prompt,
+    response.prompt,
   );
 }
 
-function assertImageResult(data: Json): GenerateResult {
+function assertImageResult(data: Json, format?: ImageFormat): GenerateResult {
   const geminiUrl = extractGeminiImageUrl(data);
-  if (geminiUrl) return { type: 'image', url: geminiUrl };
+  if (geminiUrl) {
+    // Gemini inlineData 自带 mimeType，按它记录真实格式（gif/svg 不会走这里）。
+    const mime = /^data:([^;,]+)/i.exec(geminiUrl)?.[1];
+    const geminiFormat = formatFromMime(mime) || format || 'png';
+    return { type: 'image', url: geminiUrl, format: geminiFormat, mimeType: formatMime(geminiFormat) };
+  }
   if (Array.isArray(data.candidates)) {
     throw new Error('接口未返回图片，请确认所选模型支持生图；返回的是文本或内容被拦截。');
   }
-  const found = pickImageCandidate(data);
-  const url = normalizeImageUrl(found?.url || imageUrlFromResponse(data), normalizeBaseUrl((data as any)?.baseUrl || DEFAULT_API_BASE));
+  const found = pickImageCandidate(data, format);
+  const base = typeof data.baseUrl === 'string' && data.baseUrl ? data.baseUrl : DEFAULT_API_BASE;
+  const url = normalizeImageUrl(found?.url || imageUrlFromResponse(data, format), normalizeBaseUrl(base));
   if (!url) {
     const preview = JSON.stringify(data).slice(0, 600);
-    throw new Error('接口成功但未解析到图片地址/内容，原始返回: ' + preview);
+    throw new ApiError(
+      withDevDetail('接口返回成功，但没能解析出图片。请确认所选模型支持生图，或内容是否被拦截', preview),
+    );
   }
+  // 未指定格式（2.5 及更早模型）时按默认 PNG 记录，保存阶段仍会按文件魔数校正。
+  const resultFormat = format || 'png';
   return {
-    id: firstString(data?.id, data?.data?.id, data?.response?.id),
+    id: firstString(data.id, asRecord(data.data).id, asRecord(data.response).id),
     type: 'image',
     url,
     revised_prompt: revisedPromptFromResponse(data),
+    format: resultFormat,
+    mimeType: formatMime(resultFormat),
   };
-}
-
-export async function askAssistant(config: DirectApiConfig, payload: { prompt: string; mode: string; refCount: number }) {
-  const system = '你是一个顶级AI视觉创作导演，服务对象是“画刃”移动生图工作台。你的任务不是闲聊，而是给出有审美、有执行性的中文建议。只输出严格 JSON，不要 Markdown，不要编号，不要代码块。格式必须是 {"message":"一段80-160字中文建议","chips":["短标签","短标签","短标签","短标签"]}。message 要包含主体、构图、光影、质感、可执行改法；chips 是可点击补充词，每个不超过6个字。';
-  const user = `模式：${payload.mode === 'edit' ? '参考图编辑/以图改图' : '文生图'}\n参考图数量：${payload.refCount}\n当前提示词：${payload.prompt || '无'}\n请给出下一步创作建议。`;
-  const raw = await requestAssistantText(config, system, user);
-  let parsed: any = null;
-  try {
-    parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim());
-  } catch {}
-  const message = String(parsed?.message || raw || '先明确主体，再补充镜头、光线、材质和背景层次。').trim();
-  let chips = Array.isArray(parsed?.chips) ? parsed.chips.map((x: any) => String(x).trim()).filter(Boolean).slice(0, 4) : [];
-  if (chips.length < 4) chips = [...chips, '电影光影', '主体更突出', '高级质感', '细节丰富'].filter((v, i, a) => a.indexOf(v) === i).slice(0, 4);
-  return { message, chips, model: config.assistantModel };
 }
 
 // gpt-image 系列（含 2.5）走 OpenAI Images API 时：
@@ -524,37 +505,56 @@ function isGptImageModel(model?: string) {
 
 // Gemini 协议生图（含以图改图）：参考图以 inlineData parts 传入，
 // 图片从 candidates[].content.parts[].inlineData.data（base64）解析。
-async function generateImageGemini(config: DirectApiConfig, payload: { prompt: string; size: string; signal?: AbortSignal; images?: RefImage[] }): Promise<GenerateResult> {
+/**
+ * 服务端是否明确因为清晰度参数报错。
+ * 只用于决定"去掉该字段重试一次"，因此判定必须窄：提到 imageSize /
+ * sampleImageSize 才算，避免把无关的 400 也重试一遍（重试会多消耗一次额度）。
+ */
+function rejectsImageSize(json: Json): boolean {
+  const text = `${serverErrorText(json)} ${typeof json?.raw === 'string' ? json.raw : ''}`;
+  return /image_?size/i.test(text);
+}
+
+async function generateImageGemini(config: DirectApiConfig, payload: { prompt: string; size: string; resolution?: string; signal?: AbortSignal; images?: RefImage[] }): Promise<GenerateResult> {
   const baseUrl = normalizeGeminiBaseUrl(config.apiBase);
   // Imagen 使用 predict 协议；当前接口只支持文生图，参考图编辑交给 Gemini image 模型。
   if (/^imagen/i.test(config.imageModel)) {
     if (payload.images?.length) {
       throw new Error('Imagen 模型不支持当前参考图编辑协议，请选择 gemini-*-image 模型');
     }
-    const body = {
+    // Imagen 的清晰度字段叫 sampleImageSize（1K/2K），与 Gemini 的 imageSize 不同名。
+    const imageSize = effectiveImageSize(payload.resolution, config.imageModel);
+    const buildBody = (withSize: boolean) => ({
       instances: [{ prompt: payload.prompt }],
       parameters: {
         sampleCount: 1,
         aspectRatio: /^\d+:\d+$/.test(payload.size) ? payload.size : '1:1',
+        ...(withSize && imageSize ? { sampleImageSize: imageSize } : {}),
       },
-    };
-    const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:predict`, {
-      method: 'POST',
-      headers: geminiHeaders(config),
-      body: JSON.stringify(body),
-      signal: payload.signal,
     });
-    const text = await res.text();
-    let json: any = {};
-    try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-    if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
-    const prediction = Array.isArray(json.predictions) ? json.predictions[0] : undefined;
-    const b64 = prediction?.bytesBase64Encoded || prediction?.bytes_base64_encoded || prediction?.b64_json;
+    const call = async (withSize: boolean) => {
+      const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:predict`, {
+        method: 'POST',
+        headers: geminiHeaders(config),
+        body: JSON.stringify(buildBody(withSize)),
+        signal: payload.signal,
+      });
+      const json = readJsonBody(await res.text());
+      return { res, json };
+    };
+    let { res, json } = await call(true);
+    if ((!res.ok || json.error) && imageSize && rejectsImageSize(json)) {
+      ({ res, json } = await call(false));
+    }
+    if (!res.ok || json.error) throw badResponseError(res, json);
+    const prediction = asRecord(asArray(json.predictions)[0]);
+    const b64 = prediction.bytesBase64Encoded || prediction.bytes_base64_encoded || prediction.b64_json;
     if (typeof b64 === 'string' && b64) {
-      const mime = prediction?.mimeType || prediction?.mime_type || 'image/png';
+      const mimeRaw = prediction.mimeType || prediction.mime_type;
+      const mime = typeof mimeRaw === 'string' && mimeRaw ? mimeRaw : 'image/png';
       return { type: 'image', url: `data:${mime};base64,${b64}` };
     }
-    (json as any).baseUrl = baseUrl;
+    json.baseUrl = baseUrl;
     return assertImageResult(json);
   }
 
@@ -564,110 +564,214 @@ async function generateImageGemini(config: DirectApiConfig, payload: { prompt: s
     if (data) parts.push({ inlineData: { mimeType: img.mimeType || 'image/png', data } });
   }
   parts.push({ text: payload.prompt });
-  const generationConfig: Record<string, unknown> = { responseModalities: ['TEXT', 'IMAGE'] };
-  if (payload.size && /^\d+:\d+$/.test(payload.size)) {
-    generationConfig.imageConfig = { aspectRatio: payload.size };
+
+  const aspectRatio = /^\d+:\d+$/.test(payload.size || '') ? payload.size : undefined;
+  // 2K / 4K 必须通过 generationConfig.imageConfig.imageSize 下发（取值 1K/2K/4K）。
+  // 改造前这个字段完全没发，所以清晰度选择对 Gemini 生图毫无作用。
+  const imageSize = effectiveImageSize(payload.resolution, config.imageModel);
+
+  const buildBody = (withSize: boolean) => {
+    const generationConfig: Record<string, unknown> = { responseModalities: ['TEXT', 'IMAGE'] };
+    const imageConfig: Record<string, unknown> = {};
+    if (aspectRatio) imageConfig.aspectRatio = aspectRatio;
+    if (withSize && imageSize) imageConfig.imageSize = imageSize;
+    if (Object.keys(imageConfig).length) generationConfig.imageConfig = imageConfig;
+    return { contents: [{ role: 'user', parts }], generationConfig };
+  };
+
+  const call = async (withSize: boolean) => {
+    const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:generateContent`, {
+      method: 'POST',
+      headers: geminiHeaders(config),
+      body: JSON.stringify(buildBody(withSize)),
+      signal: payload.signal,
+    });
+    const json = readJsonBody(await res.text());
+    return { res, json };
+  };
+
+  let { res, json } = await call(true);
+  // 初代 Nano Banana（gemini-2.5-flash-image）只支持 1K，部分中转站也没实现
+  // imageSize。这类拒绝不该让用户卡死：去掉该字段重试一次，至少能出图。
+  if ((!res.ok || json.error) && imageSize && rejectsImageSize(json)) {
+    ({ res, json } = await call(false));
   }
-  const body = { contents: [{ role: 'user', parts }], generationConfig };
-  const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:generateContent`, {
-    method: 'POST',
-    headers: geminiHeaders(config),
-    body: JSON.stringify(body),
-    signal: payload.signal,
-  });
-  const text = await res.text();
-  let json: any = {};
-  try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-  if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
+  if (!res.ok || json.error) throw badResponseError(res, json);
   // 兜底：个别中转网关会把 Gemini 结果包装成 b64_json / url 结构。
-  (json as any).baseUrl = baseUrl;
+  json.baseUrl = baseUrl;
   return assertImageResult(json);
 }
 
-export async function generateImage(config: DirectApiConfig, payload: { prompt: string; size: string; resolution?: string; quality?: string; signal?: AbortSignal }) {
+/**
+ * 解析实际要下发的 output_format。
+ *
+ * - 只有支持多格式的模型（当前为 GPT Image 2.6）才会带 output_format；
+ *   2.5 及更早型号返回 null，请求体与改造前完全一致，不引入新的失败面。
+ * - 请求了模型不支持的格式时收敛为 png（而不是把不认识的字段发给网关）。
+ */
+function resolveOutputFormat(
+  requested: string | undefined,
+  caps: { formats: ImageFormat[] },
+): ImageFormat | null {
+  if (!caps.formats || caps.formats.length <= 1) return null;
+  const raw = String(requested || 'png').toLowerCase();
+  const normalized: ImageFormat =
+    raw === 'jpg' ? 'jpeg' : (raw as ImageFormat);
+  return caps.formats.includes(normalized) ? normalized : 'png';
+}
+
+/**
+ * 把输出格式与动图参数写进请求体（JSON 与 FormData 共用同一套规则）。
+ * - gif：frame_count 2–16（默认 9），frame_duration_ms 20–2000 且按 10ms 取整（默认 200）
+ * - svg：n 必须为 1，支持透明背景；仅 generations 可用（edits 在调用前已拦截）
+ */
+function formatRequestParams(
+  format: ImageFormat,
+  payload: { frameCount?: number; frameDurationMs?: number },
+): Record<string, string | number> {
+  if (format === 'gif') {
+    return {
+      frame_count: clampGifFrames(payload.frameCount),
+      frame_duration_ms: clampGifFrameMs(payload.frameDurationMs),
+    };
+  }
+  if (format === 'svg') {
+    return { n: 1, background: 'transparent' };
+  }
+  return {};
+}
+
+type ImageFormatPayload = {
+  format?: ImageFormat;
+  frameCount?: number;
+  frameDurationMs?: number;
+};
+
+export async function generateImage(config: DirectApiConfig, payload: { prompt: string; size: string; resolution?: string; quality?: string; signal?: AbortSignal } & ImageFormatPayload) {
   const protocol = config.imageProtocol || inferImageProtocol(config.imageModel);
   if (protocol === 'gemini') return generateImageGemini(config, payload);
   const baseUrl = normalizeBaseUrl(config.apiBase);
   const px = sizeValue(payload.size, payload.resolution);
   const quality = payload.quality?.trim();
-  const isGrok = /grok/i.test(config.imageModel);
-  // OpenAI Images 与 xAI Grok 都使用唯一标准端点 /v1/images/generations。
-  // Grok 不接受 OpenAI 的 size/quality 参数，因此只发送 model/prompt/n。
-  // 不再尝试非标准 /v1/images/generate，避免其 Invalid URL 覆盖真实错误。
-  const body: Record<string, unknown> = isGrok
-    ? { model: config.imageModel, prompt: payload.prompt, n: 1 }
-    : { model: config.imageModel, prompt: payload.prompt, n: 1, size: px };
-  if (!isGrok && isGptImageModel(config.imageModel) && quality) body.quality = quality;
+  // 尺寸与 quality 是否发送，由供应商能力决定：
+  // Grok 不接受 size/quality，FLUX/Seedream 等只认 size，只有 GPT Image 认 quality。
+  const caps = describeImageModel(config.imageModel);
+  const outputFormat = resolveOutputFormat(payload.format, caps);
+  const body: Record<string, unknown> = { model: config.imageModel, prompt: payload.prompt, n: 1 };
+  if (caps.size) body.size = px;
+  if (caps.quality && quality) body.quality = quality;
+  if (outputFormat) {
+    body.output_format = outputFormat;
+    Object.assign(body, formatRequestParams(outputFormat, payload));
+  }
   try {
     const data = await apiPost(config, '/v1/images/generations', body, payload.signal);
-    (data as any).baseUrl = baseUrl;
-    return assertImageResult(data);
-  } catch (e: any) {
-    const message = String(e?.message || e);
-    throw new Error(`${message}（POST /v1/images/generations，模型 ${config.imageModel}）`);
+    data.baseUrl = baseUrl;
+    return assertImageResult(data, outputFormat || undefined);
+  } catch (e: unknown) {
+    // 用户主动取消不属于接口故障，原样抛出，避免被包上调试信息。
+    if (/已取消生成/.test(String(errorField(e, 'message') || e))) throw e;
+    // 端点与模型只放进开发期调试信息，不拼进用户看到的文案里。
+    throw new ApiError(
+      withDevDetail(
+        localizeError(e),
+        `POST /v1/images/generations · 模型 ${config.imageModel}${outputFormat ? ` · 格式 ${outputFormat}` : ''}`,
+      ),
+      errorInit(e),
+    );
   }
 }
 
-export async function editImage(config: DirectApiConfig, payload: { prompt: string; size: string; images: RefImage[]; resolution?: string; quality?: string; signal?: AbortSignal }) {
+// 以图改图的提示词锚定。
+// 只把用户原话丢给模型时，模型会把它当成"新图描述"从零重画，参考图等于没用。
+// 这里统一补一句"先守住参考图"的约束；用户已经自己写了这类约束就不再重复。
+const EDIT_ANCHOR = '以参考图为基础修改，保持主体、构图与人物身份一致：';
+function anchorEditPrompt(prompt: string) {
+  const text = String(prompt || '').trim();
+  if (!text) return EDIT_ANCHOR;
+  if (/保持|保留|不变|不要改变|基于(这张|参考)|在原图/.test(text)) return text;
+  return `${EDIT_ANCHOR}${text}`;
+}
+
+export async function editImage(config: DirectApiConfig, payload: { prompt: string; size: string; images: RefImage[]; resolution?: string; quality?: string; signal?: AbortSignal } & ImageFormatPayload) {
   if (!payload.images?.length) throw new Error('参考图编辑需要先上传图片');
   const protocol = config.imageProtocol || inferImageProtocol(config.imageModel);
-  if (protocol === 'gemini') return generateImageGemini(config, payload);
+  const prompt = anchorEditPrompt(payload.prompt);
+  if (protocol === 'gemini') return generateImageGemini(config, { ...payload, prompt });
   const baseUrl = normalizeBaseUrl(config.apiBase);
   const quality = payload.quality?.trim();
-  let lastErr = '';
-  for (const ep of ['/v1/images/edits', '/v1/images/edit']) {
+  const caps = describeImageModel(config.imageModel);
+  const outputFormat = resolveOutputFormat(payload.format, caps);
+  // 官方限制：SVG 只能在 /v1/images/generations 输出，edits 端点不支持，
+  // SVG 也不能作为编辑的输入图。提前拦截，避免发出必失败的请求。
+  if (outputFormat === 'svg') {
+    throw new ApiError('SVG 仅支持文生图，不支持以图改图。请改用 PNG 或 GIF，或切回文生图模式。');
+  }
+  // input_fidelity 只有 gpt-image 系列认，其它模型传了可能直接 400。
+  const supportsFidelity = isGptImageModel(config.imageModel);
+  // 多图必须用 image[] 字段名，重复的 image 字段多数网关只取最后一张（等于只有一张生效）。
+  const imageField = payload.images.length > 1 ? 'image[]' : 'image';
+
+  const buildForm = (withFidelity: boolean) => {
     const form = new FormData();
     form.append('model', config.imageModel);
-    form.append('prompt', payload.prompt);
-    form.append('size', sizeValue(payload.size, payload.resolution));
+    form.append('prompt', prompt);
+    if (caps.size) form.append('size', sizeValue(payload.size, payload.resolution));
     form.append('n', '1');
-    if (isGptImageModel(config.imageModel) && quality) form.append('quality', quality);
+    if (caps.quality && quality) form.append('quality', quality);
+    if (outputFormat) {
+      form.append('output_format', outputFormat);
+      const extra = formatRequestParams(outputFormat, payload);
+      Object.keys(extra).forEach((k) => form.append(k, String(extra[k])));
+    }
+    // 默认 low 只保留大意，人脸/材质/文字会漂；high 才是真正"照着改"。
+    if (supportsFidelity && withFidelity) form.append('input_fidelity', 'high');
     payload.images.forEach((img, i) => {
-      form.append('image', { uri: img.uri, name: img.name || `ref-${i + 1}.png`, type: img.mimeType || 'image/png' } as any);
+      form.append(imageField, { uri: img.uri, name: img.name || `ref-${i + 1}.png`, type: img.mimeType || 'image/png' } as unknown as Blob);
     });
-    try {
-      const res = await fetchWithTimeout(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal });
-      const text = await res.text();
-      let json: any = {};
-      try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-      if (res.ok && !json.error) {
-        (json as any).baseUrl = baseUrl;
-        return assertImageResult(json);
-      }
-      lastErr = json.error?.message || json.error || json.raw || `HTTP ${res.status}`;
-      if (!/404|not found|Invalid URL/i.test(lastErr)) break;
-    } catch (e: any) {
-      lastErr = String(e?.message || e);
-      if (!/404|not found|Invalid URL|unsupported|not compatible/i.test(lastErr)) throw e;
-    }
-  }
-  throw new Error(lastErr || 'Edit API failed');
-}
+    return form;
+  };
 
-export async function optimizePrompt(config: DirectApiConfig, prompt: string) {
-  const system = '你是专业AI绘图提示词优化师。把用户输入优化成适合 GPT Image 系列（gpt-image-2.5 / gpt-image-2）的中文绘图提示词。输出一段可直接用于生图的中文提示词，包含主体、构图、光影、材质、背景、画质、镜头，不解释，不编号。';
-  let lastErr = '';
-  for (const path of ['/v1/prompt/optimize', '/v1/prompts/optimize']) {
-    try {
-      const data = await apiPost(config, path, { prompt, model: config.assistantModel });
-      const optimized = extractTextResponse(data);
-      if (optimized) return { optimized, source: 'ai', model: config.assistantModel };
-      lastErr = '优化接口未返回可用文本';
-    } catch (e: any) {
-      lastErr = String(e?.message || e);
-      if (!/404|not found|unsupported|not compatible|invalid|not support/i.test(lastErr)) break;
+  let lastError: unknown = null;
+  for (const ep of ['/v1/images/edits', '/v1/images/edit']) {
+    let withFidelity = supportsFidelity;
+    // 第二轮只在"网关不认识 input_fidelity"时发生，用于降级兼容老中转。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const form = buildForm(withFidelity);
+      try {
+        const res = await fetchWithTimeout(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal });
+        const json = readJsonBody(await res.text());
+        if (res.ok && !json.error) {
+          json.baseUrl = baseUrl;
+          return assertImageResult(json, outputFormat || undefined);
+        }
+        const err = badResponseError(res, json);
+        lastError = err;
+        // 判定用服务端原文，保持与改造前一致的降级条件。
+        const raw = err.raw || '';
+        if (withFidelity && res.status >= 400 && res.status < 500 && /input_fidelity|unknown|unrecognized|unsupported|invalid.*(param|field|argument)/i.test(raw)) {
+          withFidelity = false;
+          continue;
+        }
+        if (!/404|not found|Invalid URL/i.test(raw)) throw err;
+        break;
+      } catch (e: unknown) {
+        lastError = e;
+        const raw = String(errorField(e, 'raw') || errorField(e, 'message') || e);
+        if (!/404|not found|Invalid URL|unsupported|not compatible/i.test(raw)) throw e;
+        break;
+      }
     }
   }
-  const raw = await requestAssistantText(config, system, prompt).catch((e: any) => {
-    throw new Error(lastErr ? `${lastErr}; ${e?.message || e}` : e?.message || String(e));
-  });
-  return { optimized: raw || prompt, source: 'ai', model: config.assistantModel };
+  throw lastError ?? new ApiError('参考图编辑接口调用失败，请稍后重试');
 }
 
 // 拉取可用模型列表：
 // - openai 协议：GET {base}/v1/models（GPT / Grok / 中转网关通用）
 // - gemini 协议：GET {base}/v1beta/models，按名称与能力过滤出图像模型
-const IMAGE_LIKE_MODEL = /image|imagen|dall-e|dalle|flux|stable-diffusion|sdxl|sd3|midjourney|recraft|ideogram|seedream|seededit|cogview|wanx|kolors|hidream|photon|banana/i;
+// 图像模型识别统一走 ./models 的供应商登记表（覆盖 OpenAI / Google / xAI /
+// Black Forest / 字节 / 阿里 / 快手 / Ideogram / Recraft / Stability 等），
+// 不再在这里维护第二份正则，避免两处漂移导致漏模型。
 const MODELS_FETCH_TIMEOUT_MS = 60_000;
 
 export async function fetchImageModels(config: { apiBase: string; apiKey: string; protocol?: ImageProtocol }): Promise<string[]> {
@@ -677,37 +781,38 @@ export async function fetchImageModels(config: { apiBase: string; apiKey: string
     const res = await fetchWithTimeout(`${baseUrl}/v1beta/models?pageSize=1000`, {
       headers: geminiHeaders(config, false),
     }, MODELS_FETCH_TIMEOUT_MS);
-    const text = await res.text();
-    let json: any = {};
-    try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-    if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
-    const models = Array.isArray(json.models) ? json.models : [];
+    const json = readJsonBody(await res.text());
+    if (!res.ok || json.error) throw badResponseError(res, json);
+    const models = asArray(json.models);
     const ids: string[] = models
-      .map((m: any) => {
-        const id = String(m?.name || '').replace(/^models\//, '').trim();
-        const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-        return { id, imageLike: IMAGE_LIKE_MODEL.test(id) || methods.includes('predict') };
+      .map((m) => {
+        const record = asRecord(m);
+        const id = String(record.name || '').replace(/^models\//, '').trim();
+        const methods = Array.isArray(record.supportedGenerationMethods) ? record.supportedGenerationMethods : [];
+        return { id, imageLike: isImageModelId(id) || methods.includes('predict') };
       })
-      .filter((x: { id: string; imageLike: boolean }) => x.id && x.imageLike)
-      .map((x: { id: string }) => x.id);
+      .filter((x) => x.id && x.imageLike)
+      .map((x) => x.id);
     return Array.from(new Set(ids)).sort();
   }
   const baseUrl = normalizeBaseUrl(config.apiBase);
   const res = await fetchWithTimeout(`${baseUrl}/v1/models`, {
     headers: headersFor(config as DirectApiConfig, false),
   }, MODELS_FETCH_TIMEOUT_MS);
-  const text = await res.text();
-  let json: any = {};
-  try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-  if (!res.ok || json.error) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
+  const json = readJsonBody(await res.text());
+  if (!res.ok || json.error) throw badResponseError(res, json);
   const pool = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
   const ids: string[] = pool
-    .map((m: any) => (typeof m === 'string' ? m : String(m?.id || m?.name || '').replace(/^models\//, '').trim()))
+    .map((m) => {
+      if (typeof m === 'string') return m;
+      const record = asRecord(m);
+      return String(record.id || record.name || '').replace(/^models\//, '').trim();
+    })
     .filter(Boolean);
   // 图像相关模型排前面，纯文本模型靠后，避免长列表里找不到生图模型。
   return Array.from(new Set(ids))
-    .sort((a, b) => Number(IMAGE_LIKE_MODEL.test(b)) - Number(IMAGE_LIKE_MODEL.test(a)) || a.localeCompare(b))
-    .slice(0, 120);
+    .sort((a, b) => Number(isImageModelId(b)) - Number(isImageModelId(a)) || a.localeCompare(b))
+    .slice(0, 200);
 }
 
 export async function health(config: DirectApiConfig) {
@@ -724,14 +829,12 @@ export async function health(config: DirectApiConfig) {
       const res = await fetchWithTimeout(`${attempt.base}${attempt.path}`, {
         headers: attempt.headers,
       }, HEALTH_TIMEOUT_MS);
-      const text = await res.text();
-      let json: any = {};
-      try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
-      if (!res.ok) throw new Error(json.error?.message || json.error || json.raw || `HTTP ${res.status}`);
-      return { ok: true, baseUrl: attempt.base, imageModel: config.imageModel, optimizerModel: config.assistantModel, raw: json };
-    } catch (e: any) {
-      lastErr = String(e?.message || e);
+      const json = readJsonBody(await res.text());
+      if (!res.ok) throw badResponseError(res, json);
+      return { ok: true, baseUrl: attempt.base, imageModel: config.imageModel, raw: json };
+    } catch (e: unknown) {
+      lastErr = localizeError(e, '连接失败，请检查接口地址与网络');
     }
   }
-  return { ok: false, baseUrl: attempts[0].base, imageModel: config.imageModel, optimizerModel: config.assistantModel, error: lastErr };
+  return { ok: false, baseUrl: attempts[0].base, imageModel: config.imageModel, error: lastErr };
 }

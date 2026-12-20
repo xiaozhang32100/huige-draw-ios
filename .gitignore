@@ -1,6 +1,7 @@
 node_modules/
 .expo/
 dist/
+dist-check/
 build/
 ios/
 android/
@@ -11,3 +12,5 @@ artifacts-direct/
 .env
 .env.*
 !.env.example
+.npm-cache/
+*.ipa

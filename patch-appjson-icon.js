@@ -1,4 +1,4 @@
-﻿const fs=require('fs');
+const fs=require('fs');
 const p='F:/Lenovo/ai-studio-ios/app.json';
 const j=JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
 j.expo.icon='./assets/icon.png';

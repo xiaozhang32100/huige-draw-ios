@@ -1,4 +1,4 @@
-﻿const fs=require('fs');
+const fs=require('fs');
 const p='F:/Lenovo/ai-studio-ios/eas.json';
 const j=JSON.parse(fs.readFileSync(p,'utf8'));
 j.cli = { ...(j.cli||{}), version: '>= 10.0.0', appVersionSource: 'remote' };

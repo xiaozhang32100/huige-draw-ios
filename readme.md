@@ -1,16 +1,105 @@
 # 辉哥 Draw 原生 iOS App
 
-这是 `F:\Lenovo\ai-studio` 的原生 iOS 客户端雏形，采用 Expo / React Native。
+AI 图像创作工作台，采用 Expo / React Native 构建。
 
 ## 当前能力
 
-- AI 创作助手
 - 文生图
-- 参考图上传
+- 参考图上传（支持多张参考图）
 - 参考图编辑
+- 三个生图接口可分别配置，随时切换「启动」
+- 输出格式：PNG / JPG / GIF / SVG（GPT Image 2.6 支持多格式与动图参数）
+- 内置提示词模板
 - 生成结果展示
 - 再次修改
-- 连接本地 AI Studio 后端：`http://192.168.2.104:8848`
+- 作品历史（本地持久化，可保存到相册、复制提示词、一键再改）
+
+## v0.8.1 · 体验重构与全面屏适配（2026-12）
+
+**全面屏与视觉**
+
+- 修复全面屏机型（iPhone 17 / iOS 27）顶部状态栏与底部 Home 指示条区域出现纯色色带的问题：渐变背景改为铺满整屏，安全区只避让顶部刘海 / 灵动岛，底部标签栏按 `useSafeAreaInsets` 自动悬浮在 Home 指示条上方
+- 更换全新应用图标与启动图；启动图采用原图完整居中 + 同图高斯模糊延展，不裁切画面文字
+- 选项行统一为 `OptionRow` 组件（模型 / 尺寸 / 清晰度 / 画质 / 格式 / GIF 帧数与间隔），补齐全局按压反馈
+- 作品缩略图与预览页图片加载失败时显示占位提示，不再一片空白
+- 修复 4 处浅色主题下近白不可见的对比度问题（底栏非激活图标、参考图删除角标、空状态图标、输入框占位文字）
+- 输入框拖动页面即可收起键盘；弹窗按钮与强调色统一
+
+**架构与代码质量**
+
+- `App.tsx` 从 3100+ 行拆分为 `src/screens`（创作 / 画廊 / 设置）、`src/components`（标签栏 / 作品单元 / 预览弹窗 / 提示词模板 / 选项行）、`src/hooks`（配置 / 历史 / 生成 / 作品操作）与 `theme` / `types` / `config`
+- 清理死代码：138 个未使用样式、未调用的文本助手函数与状态，移除 `react-native-webview` 依赖
+- 修复：清空历史与超限淘汰时同步删除 App 内本地图片文件；历史存档损坏时容错；接口地址切换后重置连接状态；宽屏（平板 / Web）内容与标签栏同轴居中
+- TypeScript 严格化：`api.ts` / `image-response.ts` 的 `any` 全部替换为 `unknown` + 类型守卫，ESLint 0 error / 0 warning
+
+## v0.8.0 · 多接口与 GPT Image 2.6 GIF / SVG（2026-12）
+
+- 三个可切换的生图接口槽位（设置页每张卡片可一键「启动」），API Key 仍存 Keychain
+- 支持 `gpt-image-2.6-sunburst` / `gpt-image-2.6-flare`，新增 PNG / JPG / GIF / SVG 输出格式选择；GIF 可调帧数与帧间隔（仅文生图）
+- 落盘时按文件魔数校正真实格式，识别 HTML 错误页；SVG 通过系统分享存文件
+- 移除文本接口与创作助手 / 提示词优化，内置提示词模板保留
+
+## v0.6.9 · 白色液态玻璃视觉（2026-11）
+
+整体界面从深色霓虹改为白色液态玻璃（Liquid Glass）体系，参考 iOS 26 玻璃语言的视觉特征，不使用 WebGL 折射（原因见下）。
+
+**构成方式**
+
+- **底层光源**：三层 520×520 的 `LinearGradient` 圆形光晕（蓝 / 紫 / 青），渐变在圆内衰减到全透明，因此没有硬边，只留柔和的色彩漫射
+- **玻璃面板**：卡片底色为 `rgba(255,255,255,.72~.90)` 半透明白，靠三层信息定义体积——冷调投影（`#1F3355`，不透明度 0.10）、发丝描边（`rgba(15,23,41,.06)`）、以及顶部 1px 白色高光边（`styles.specular`）
+- **文字**：主文字 `#0F1729`，次级 `rgba(15,23,41,.46~.62)`；强调色块上统一用新增的 `C.onAccent`（原来复用 `C.bg`，浅色主题下会失效）
+- **强调色**：主色靛蓝 `#3D5AFE`，辅色紫 `#5B4BE8`、湖蓝 `#0EA5B7`，都按白底对比度重新取值
+
+**为什么没有用 WebGL 折射**
+
+参考项目 [`martin65536/liquid-glass-webgl`](https://github.com/martin65536/liquid-glass-webgl)（AGPL-3.0）用 WebGL 实现了真实的折射与色差，其上游是 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)。两个原因没有直接引入：
+
+1. **许可**：AGPL-3.0 要求衍生作品同样开源，直接搬着色器到闭源 App 不合规。本项目只借鉴视觉语言，未复制其代码。
+2. **形态**：该方案面向少量玻璃控件的展示场景（README 自述「~10 个玻璃元素同屏 60fps」），而本应用是长列表 + 表单的工作台，全屏 WebGL 折射会带来持续 GPU 开销与电量消耗。
+
+若后续确实需要真实折射，建议只在**单个控件**上做（例如主按钮或底部标签栏），用 `expo-gl` + 自定义 shader，而不是全屏背景。
+
+**兼容性**：`expo-linear-gradient` 为新增依赖，iOS / Android / Web 均支持，无需 prebuild 改动。
+
+## 报错文案
+
+界面上出现的所有报错都是中文，不会把接口返回的英文原文直接抛给用户。
+
+**实现方式**：`src/lib/messages.ts` 是唯一出口，`App.tsx` 的 `friendlyErrorMessage` 与 `api.ts` 的所有错误构造都走它。
+
+- HTTP 状态码 → 中文解释（401「API Key 无效或已过期」、429「请求过于频繁，或账户额度已用完」、504「接口响应超时」等），状态码本身保留在括号里，方便反馈问题
+- 服务端常见英文错误按规则翻译：额度不足、Key 无效、限流、内容拦截、模型不存在、超时、网络失败等
+- 无法识别的错误统一回落到「操作失败，请稍后重试」，不透出英文
+
+**关键设计**：`ApiError` 同时携带 `message`（中文，用于展示）与 `raw` / `status`（服务端原文与状态码，用于机器判定）。端点降级（如 `/v1/images/edits` 404 后换 `/v1/images/edit`）依赖 `raw` 判断，**不能**改成匹配中文文案，否则降级会失效。
+
+**排查接口问题**：设置 `EXPO_PUBLIC_DEBUG_ERRORS=1` 后，中文提示末尾会追加一行「调试信息：<服务端原文>」。默认关闭。
+
+## v0.6.8 · 稳定性与工程化（2026-11）
+
+**数据可靠性**
+
+- 生成作品改存 `Documents` 目录：此前落在 `Caches`，会被 iOS 在存储紧张时静默清理，导致历史作品"自己消失"。升级后首次启动会自动把仍可读的旧文件迁移到新目录
+- 远程图片改用 `FileSystem.downloadAsync` 直接落盘，去掉 arrayBuffer → base64 的手写转换（4MB 图此前约有 10MB 级瞬时内存峰值）
+- API Key 迁到 Keychain（`expo-secure-store`），不再以明文写进 AsyncStorage；旧存档中的明文 Key 会自动迁移并清除
+
+**渲染与交互**
+
+- 画廊单元抽成 `React.memo` 组件，自定义比较只比对 `item` 与 `tall`。此前 App 内 41 个 state 任一变化都会让最多 50 张图重渲染
+- 图片改用 `expo-image`，带内存 + 磁盘双层缓存与渐显过渡，滚动时不再重复解码
+- 安全区改用 `react-native-safe-area-context`（RN 内置 `SafeAreaView` 已弃用，且 Android 上不生效）
+
+**配置一致性**
+
+- 默认服务端地址收敛到 `src/lib/api.ts` 的 `DEFAULT_API_BASE` 单一来源。此前 `App.tsx`（`ai.beehears.com`）与 `api.ts` / `app.json`（`pucoding.com`）三处不一致，可能导致请求打到不同服务端
+- 删除 `app.json` 中无人读取的 `extra.defaultApiBase`
+- iOS ATS 收敛为 `NSAllowsArbitraryLoads: false`，移除开发机内网 IP 例外
+
+**工程化**
+
+- 新增 `npm run typecheck` / `lint` / `format`，接入 `eslint-config-expo`
+- 新增 `.github/workflows/ci.yml`：PR 触发类型检查与 ESLint
+- `typescript` / `@types/react` 从 `latest` 锁定到具体版本，构建可复现
 
 ## v0.5.0 · GPT Image 2.5 适配（2026-09）
 
@@ -22,37 +111,47 @@
 - 旧配置自动迁移：存档中的 `gpt-image-2` 默认模型升级为 2.5 Flare，自定义模型名不受影响
 - 画质为请求级参数，不再依赖提示词内堆砌"8K/超清"等形容词
 
-## Windows 上预览
+## 本地开发
 
-```powershell
-cd F:\Lenovo\ai-studio-ios
+```bash
 npm install
-npm run start
+npm run start      # 用 Expo Go 扫码预览
+npm run typecheck  # TypeScript 类型检查
+npm run lint       # ESLint
+npm run format     # Prettier 格式化
 ```
-
-然后用手机安装 Expo Go 扫码预览。
 
 ## 打包 iOS
 
 需要 Expo/EAS 账号和 Apple Developer 账号：
 
-```powershell
+```bash
 npm install -g eas-cli
 eas login
 eas build --platform ios --profile preview
 ```
 
-## 重要：本地后端访问
+无签名 IPA 的构建流程见 `GITHUB_ACTIONS_UNSIGNED_IPA.md`，也可在 Actions 里手动触发 `Build unsigned iOS IPA`。
 
-当前后端 `F:\Lenovo\ai-studio` 仍监听 `127.0.0.1`，手机访问不到。
+## 接口配置
 
-如需真机访问，需要把后端监听改成 `0.0.0.0`，并确认防火墙允许局域网访问。这个改动会让同 Wi-Fi 设备可访问生图服务，需用户确认。
+App 内「设置 → 我的配置」可配置 3 个生图接口的 Base 地址、API Key 与模型，Key 存放在系统 Keychain。
+
+默认地址由 `src/lib/api.ts` 的 `DEFAULT_API_BASE` 决定，可用环境变量覆盖（仅 `EXPO_PUBLIC_` 前缀会被注入到客户端）：
+
+| 变量 | 作用 |
+|---|---|
+| `EXPO_PUBLIC_HUIGE_API_BASE` | 统一覆盖生图与文本接口地址 |
+| `EXPO_PUBLIC_HUIGE_IMAGE_API_BASE` | 单独覆盖生图地址 |
+| `EXPO_PUBLIC_HUIGE_TEXT_API_BASE` | 单独覆盖文本地址 |
+| `EXPO_PUBLIC_HUIGE_IMAGE_MODEL` | 默认生图模型 |
+| `EXPO_PUBLIC_HUIGE_TEXT_MODEL` | 默认文本模型 |
+
+> `EXPO_PUBLIC_` 变量会被打进客户端包，不要用来传 API Key。
 
 ## 后续增强
 
-- 保存图片到相册
-- App 内配置 API 地址
-- 登录/访问密码
-- 生成历史持久化
-- 深色模式
+- 深色模式（当前 `userInterfaceStyle` 锁定为 light）
+- 生成历史的云端同步
+- EAS Update 灰度热更新
 - TestFlight 内测包
