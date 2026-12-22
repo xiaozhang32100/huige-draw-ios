@@ -1,4 +1,4 @@
-import { Alert, Platform, Share } from "react-native";
+import { Alert, Image, Platform, Share } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -13,6 +13,17 @@ import {
 } from "../lib/api";
 import { friendlyErrorMessage } from "../lib/errors";
 import { persistImage } from "../lib/image-store";
+
+/** 读取本地图片的像素宽高（用于「原图」比例匹配），失败返回 0 */
+function getImageSize(uri: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    Image.getSize(
+      uri,
+      (width, height) => resolve({ width, height }),
+      () => resolve({ width: 0, height: 0 }),
+    );
+  });
+}
 
 type UseImageActionsParams = {
   /** 把某张作品作为参考图带回创作页时调用 */
@@ -115,6 +126,8 @@ export function useImageActions({ onEditStart }: UseImageActionsParams) {
       let refUri = uri;
       let refName = `generated-reference.${formatExtension(fmt)}`;
       let refMime = formatMime(fmt);
+      let refWidth = 0;
+      let refHeight = 0;
       if (fmt === "gif") {
         // 参考图用静态首帧更稳：部分接口不接受 GIF 作为 edits 的输入图。
         try {
@@ -125,9 +138,22 @@ export function useImageActions({ onEditStart }: UseImageActionsParams) {
           refUri = converted.uri;
           refName = "generated-reference.jpg";
           refMime = "image/jpeg";
+          refWidth = converted.width;
+          refHeight = converted.height;
         } catch {}
       }
-      onEditStart({ name: refName, uri: refUri, mimeType: refMime });
+      if (!refWidth || !refHeight) {
+        const size = await getImageSize(uri);
+        refWidth = size.width;
+        refHeight = size.height;
+      }
+      onEditStart({
+        name: refName,
+        uri: refUri,
+        mimeType: refMime,
+        width: refWidth || undefined,
+        height: refHeight || undefined,
+      });
     } catch (e) {
       Alert.alert("再次修改失败", friendlyErrorMessage(e));
     }

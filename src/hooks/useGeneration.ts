@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import {
@@ -9,6 +9,7 @@ import {
   generateImage,
   GenerateResult,
   ImageFormat,
+  nearestAspectRatio,
   RefImage,
 } from "../lib/api";
 import { makeId, makeUploadableRef, sleep } from "../lib/app-utils";
@@ -21,6 +22,8 @@ type UseGenerationParams = {
   imageApiKey: string;
   /** 当前模型实际支持的输出格式（不支持的已收敛为 png） */
   effectiveFormat: ImageFormat;
+  /** 模型是否支持多种输出格式：仅多格式模型才提示"实际格式与所选不一致" */
+  formatSelectable: boolean;
   mode: Mode;
   setMode: (mode: Mode) => void;
   /** 已 trim 的用户提示词 */
@@ -46,6 +49,7 @@ export function useGeneration(params: UseGenerationParams) {
     imageConfig,
     imageApiKey,
     effectiveFormat,
+    formatSelectable,
     mode,
     setMode,
     prompt,
@@ -60,6 +64,16 @@ export function useGeneration(params: UseGenerationParams) {
   } = params;
 
   const [refs, setRefs] = useState<RefImage[]>([]);
+  // 「原图」尺寸：按第一张参考图的宽高匹配到接口支持的最接近比例；
+  // 文生图没有参考图时回退 1:1。像素仍由清晰度档位决定。
+  const firstRef = refs[0];
+  const resolvedSize = useMemo(() => {
+    if (size !== "auto") return size;
+    if (mode === "edit" && firstRef?.width && firstRef?.height) {
+      return nearestAspectRatio(firstRef.width, firstRef.height);
+    }
+    return "1:1";
+  }, [size, mode, firstRef]);
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressText, setProgressText] = useState("");
@@ -170,7 +184,7 @@ export function useGeneration(params: UseGenerationParams) {
         mode === "edit"
           ? await editImage(imageConfig, {
               prompt,
-              size,
+              size: resolvedSize,
               resolution,
               quality: imageQuality,
               images: refs,
@@ -179,7 +193,7 @@ export function useGeneration(params: UseGenerationParams) {
             })
           : await generateImage(imageConfig, {
               prompt,
-              size,
+              size: resolvedSize,
               resolution,
               quality: imageQuality,
               signal: controller.signal,
@@ -207,8 +221,10 @@ export function useGeneration(params: UseGenerationParams) {
       onSaved(saved);
       // 接口可能静默忽略 output_format（请求 GIF/SVG 却返回 PNG），
       // 保存时已按真实内容校正扩展名，这里明确告知用户，避免"以为拿到了动图"。
+      // 只有支持多格式的模型才提示：单格式模型（如香蕉）返回 PNG/JPG 都属正常，
+      // 否则每次生图都会误报"格式已校正"。
       const actualFormat = saved.format || effectiveFormat;
-      if (actualFormat !== effectiveFormat) {
+      if (formatSelectable && actualFormat !== effectiveFormat) {
         Alert.alert(
           "实际输出格式已校正",
           `接口实际返回的是 ${formatLabel(actualFormat)}，不是所选的 ${formatLabel(effectiveFormat)}（可能是当前接口未开通该格式）。已按 ${formatLabel(actualFormat)} 保存为 .${formatExtension(actualFormat)} 文件。`,
@@ -235,6 +251,7 @@ export function useGeneration(params: UseGenerationParams) {
     refs,
     setRefs,
     pickImages,
+    resolvedSize,
     generating,
     progress,
     progressText,

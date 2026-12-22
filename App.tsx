@@ -95,7 +95,7 @@ function AppShell() {
   const [showPromptPlaza, setShowPromptPlaza] = useState(false);
   const [mode, setMode] = useState<Mode>("generate");
   const [prompt, setPrompt] = useState("");
-  const [size, setSize] = useState("1:1");
+  const [size, setSize] = useState("auto");
   const [resolution, setResolution] = useState("std");
   // 设置页展开状态放在壳层：切到其它标签再切回来时保持原来的展开 / 收起。
   const [expandedConfig, setExpandedConfig] = useState(false);
@@ -141,6 +141,7 @@ function AppShell() {
     refs,
     setRefs,
     pickImages,
+    resolvedSize,
     generating,
     progress,
     progressText,
@@ -151,6 +152,7 @@ function AppShell() {
     imageConfig,
     imageApiKey,
     effectiveFormat,
+    formatSelectable: supportedFormats.length > 1,
     mode,
     setMode,
     prompt: fullPrompt,
@@ -306,6 +308,7 @@ function AppShell() {
                   pickImages={pickImages}
                   size={size}
                   setSize={setSize}
+                  resolvedSize={resolvedSize}
                   resolution={resolution}
                   setResolution={setResolution}
                   imageQuality={imageQuality}

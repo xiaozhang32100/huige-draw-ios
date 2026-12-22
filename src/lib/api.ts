@@ -27,6 +27,7 @@ export type { ImageProtocol } from './models';
 // 清晰度换算同样只从一处出口暴露，App 层不必知道 Gemini 的 1K/2K/4K 细节。
 export { effectiveImageSize } from './models';
 export { inferImageProtocol } from './models';
+export { nearestAspectRatio } from './models';
 // 输出格式（PNG / JPG / GIF / SVG）相关工具统一从 models 转出，App 层只从本模块导入。
 export type { ImageFormat } from './models';
 export {
@@ -69,7 +70,7 @@ export type GenerateResult = { id?: string; type: 'image'; url: string; localUri
 // gemini = Google generateContent / inlineData（gemini-*-image、imagen 系列）。
 export type ImageModelOption = { id: string; protocol: ImageProtocol };
 export type DirectApiConfig = { apiBase: string; apiKey: string; imageModel: string; imageProtocol?: ImageProtocol };
-export type RefImage = { name: string; uri: string; mimeType?: string };
+export type RefImage = { name: string; uri: string; mimeType?: string; width?: number; height?: number };
 
 // 未显式记录协议时按模型名推断：判定逻辑见 ./models 的供应商登记表。
 export { describeImageModel, providerLabel };
@@ -375,9 +376,9 @@ function normalizeImageUrl(url: string, baseUrl: string) {
 // 总像素需在 655,360–8,294,400 之间（超过 2560x1440 属实验性，仍可请求）。
 // resolution: 'std'(标准 1K) | '2k' | '4k'
 const SIZE_TABLE: Record<string, Record<string, string>> = {
-  std: { '1:1': '1024x1024', '3:4': '864x1152', '4:3': '1152x864', '16:9': '1792x1008', '9:16': '1008x1792' },
-  '2k': { '1:1': '2048x2048', '3:4': '1536x2048', '4:3': '2048x1536', '16:9': '2560x1440', '9:16': '1440x2560' },
-  '4k': { '1:1': '2880x2880', '3:4': '2160x2880', '4:3': '2880x2160', '16:9': '3840x2160', '9:16': '2160x3840' },
+  std: { '1:1': '1024x1024', '3:4': '864x1152', '4:3': '1152x864', '16:9': '1792x1008', '9:16': '1008x1792', '2:3': '832x1248', '3:2': '1248x832', '4:5': '896x1120', '5:4': '1120x896', '21:9': '1568x672' },
+  '2k': { '1:1': '2048x2048', '3:4': '1536x2048', '4:3': '2048x1536', '16:9': '2560x1440', '9:16': '1440x2560', '2:3': '1664x2496', '3:2': '2496x1664', '4:5': '1792x2240', '5:4': '2240x1792', '21:9': '3136x1344' },
+  '4k': { '1:1': '2880x2880', '3:4': '2160x2880', '4:3': '2880x2160', '16:9': '3840x2160', '9:16': '2160x3840', '2:3': '2336x3504', '3:2': '3504x2336', '4:5': '2560x3200', '5:4': '3200x2560', '21:9': '3808x1632' },
 };
 
 function sizeValue(size: string, resolution = 'std') {

@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  initialWindowMetrics,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { formatLabel, GenerateResult, ImageFormat } from "../lib/api";
@@ -29,107 +32,126 @@ export function ImagePreviewModal({
   // 记录加载失败的 uri：文件被清理或远程地址失效时给出明确提示，而不是一片黑。
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const failed = !!uri && failedUri === uri;
+  // Modal 是独立原生视图，内部的 SafeAreaView 经常拿不到 inset（为 0），
+  // 会让关闭按钮落进状态栏 / 灵动岛区域点不到。这里用外层 provider 的 inset，
+  // 并用启动时的窗口尺寸兜底，按钮放到最上层渲染。
+  const insets = useSafeAreaInsets();
+  const windowInsets = initialWindowMetrics?.insets;
+  const topInset = Math.max(insets.top, windowInsets?.top ?? 0);
+  const bottomInset = Math.max(insets.bottom, windowInsets?.bottom ?? 0);
+  const rightInset = Math.max(insets.right, windowInsets?.right ?? 0);
   return (
     <Modal visible={!!item} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={styles.modalSafe}>
+      <View style={styles.modalRoot}>
         {/* 预览页是深色底，全局 dark 状态栏会看不见，这里局部改为浅色。 */}
         <StatusBar style="light" />
         {item && (
           <>
+            <View
+              style={[
+                styles.modalSafe,
+                { paddingTop: topInset, paddingBottom: bottomInset },
+              ]}
+            >
+              {failed ? (
+                <View style={styles.modalFallback}>
+                  <Ionicons
+                    name="image-outline"
+                    size={40}
+                    color="rgba(255,255,255,.42)"
+                  />
+                  <Text style={styles.modalFallbackTitle}>图片加载失败</Text>
+                  <Text style={styles.modalFallbackSub}>
+                    文件可能已被清理或地址已失效
+                  </Text>
+                </View>
+              ) : (
+                <Image
+                  source={{ uri }}
+                  style={styles.modalImg}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                  transition={160}
+                  autoplay
+                  onError={() => setFailedUri(uri)}
+                />
+              )}
+              <View style={styles.modalPanel}>
+                <View style={styles.modalTitleRow}>
+                  <Text style={styles.modalTitle}>作品详情</Text>
+                  <Text style={styles.modalFormat}>
+                    {formatLabel(selectedFormat)}
+                    {selectedFormat === "gif"
+                      ? " 动图"
+                      : selectedFormat === "svg"
+                        ? " 矢量"
+                        : ""}
+                  </Text>
+                </View>
+                <Text style={styles.modalPrompt} numberOfLines={4}>
+                  {item.prompt || item.revised_prompt || ""}
+                </Text>
+                <View style={styles.modalActions}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.modalAction,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => onSave(item)}
+                  >
+                    <Text style={styles.modalActionText}>
+                      {selectedFormat === "svg" ? "存文件" : "保存"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.modalAction,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => onCopy(item.prompt || item.revised_prompt)}
+                  >
+                    <Text style={styles.modalActionText}>复制</Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.modalActionHot,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => onEdit(item)}
+                  >
+                    <Text style={styles.modalActionHotText}>再改</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+            {/* 放在最后渲染并提高层级，避免被图片原生视图盖住导致点不到。 */}
             <Pressable
               style={({ pressed }) => [
                 styles.modalClose,
+                { top: topInset + 8, right: rightInset + 16 },
                 pressed && styles.pressed,
               ]}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="关闭预览"
               onPress={onClose}
             >
               <Ionicons name="close" size={28} color="#f7f9ff" />
             </Pressable>
-            {failed ? (
-              <View style={styles.modalFallback}>
-                <Ionicons
-                  name="image-outline"
-                  size={40}
-                  color="rgba(255,255,255,.42)"
-                />
-                <Text style={styles.modalFallbackTitle}>图片加载失败</Text>
-                <Text style={styles.modalFallbackSub}>
-                  文件可能已被清理或地址已失效
-                </Text>
-              </View>
-            ) : (
-              <Image
-                source={{ uri }}
-                style={styles.modalImg}
-                contentFit="contain"
-                cachePolicy="memory-disk"
-                transition={160}
-                autoplay
-                onError={() => setFailedUri(uri)}
-              />
-            )}
-            <View style={styles.modalPanel}>
-              <View style={styles.modalTitleRow}>
-                <Text style={styles.modalTitle}>作品详情</Text>
-                <Text style={styles.modalFormat}>
-                  {formatLabel(selectedFormat)}
-                  {selectedFormat === "gif"
-                    ? " 动图"
-                    : selectedFormat === "svg"
-                      ? " 矢量"
-                      : ""}
-                </Text>
-              </View>
-              <Text style={styles.modalPrompt} numberOfLines={4}>
-                {item.prompt || item.revised_prompt || ""}
-              </Text>
-              <View style={styles.modalActions}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.modalAction,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => onSave(item)}
-                >
-                  <Text style={styles.modalActionText}>
-                    {selectedFormat === "svg" ? "存文件" : "保存"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.modalAction,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => onCopy(item.prompt || item.revised_prompt)}
-                >
-                  <Text style={styles.modalActionText}>复制</Text>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.modalActionHot,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => onEdit(item)}
-                >
-                  <Text style={styles.modalActionHotText}>再改</Text>
-                </Pressable>
-              </View>
-            </View>
           </>
         )}
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  modalRoot: { flex: 1, backgroundColor: "#070a10" },
   modalSafe: { flex: 1, backgroundColor: "#070a10" },
   modalClose: {
     position: "absolute",
-    // 已在 SafeAreaView 内，这里只留视觉间距，不再重复加刘海高度。
-    top: 12,
-    right: 16,
-    zIndex: 10,
+    zIndex: 20,
+    elevation: 12,
     width: 42,
     height: 42,
     borderRadius: 21,

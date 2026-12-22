@@ -152,6 +152,51 @@ function decodeBase64Head(base64: string): Uint8Array {
 }
 
 /**
+ * 生图接口支持的画面比例（Gemini aspectRatio 列表；OpenAI 兼容侧在像素表补齐）。
+ * 顺序按从方到长排列，便于界面与匹配逻辑共用同一份定义。
+ */
+export const ASPECT_RATIOS = [
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '9:16',
+  '16:9',
+  '21:9',
+] as const;
+
+export type AspectRatio = (typeof ASPECT_RATIOS)[number];
+
+function ratioNumber(ratio: string): number {
+  const [w, h] = ratio.split(':').map(Number);
+  return w > 0 && h > 0 ? w / h : 1;
+}
+
+/**
+ * 把参考图宽高匹配到接口支持的最接近比例。
+ * 用对数距离比较（横竖方向对称），无效尺寸回退 1:1。
+ */
+export function nearestAspectRatio(width?: number, height?: number): AspectRatio {
+  const w = Number(width);
+  const h = Number(height);
+  if (!(w > 0) || !(h > 0)) return '1:1';
+  const target = Math.log(w / h);
+  let best: AspectRatio = '1:1';
+  let bestScore = Infinity;
+  for (const ratio of ASPECT_RATIOS) {
+    const score = Math.abs(Math.log(ratioNumber(ratio)) - target);
+    if (score < bestScore) {
+      bestScore = score;
+      best = ratio;
+    }
+  }
+  return best;
+}
+
+/**
  * 从文件头（base64 编码的前若干字节）识别真实图片格式。
  *
  * 为什么需要它：中转站可能忽略 output_format 参数，请求 SVG/GIF 却返回 PNG，

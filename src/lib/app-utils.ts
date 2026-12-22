@@ -66,6 +66,8 @@ export async function makeUploadableRef(
     name: `${baseName}.jpg`,
     uri: converted.uri,
     mimeType: "image/jpeg",
+    width: converted.width,
+    height: converted.height,
   };
 }
 

@@ -29,7 +29,7 @@ import type { OptionItem } from "../components/OptionRow";
 import { C } from "../theme";
 
 const sizeOptions: OptionItem<string>[] = [
-  { key: "1:1", label: "方图" },
+  { key: "auto", label: "原图" },
   { key: "3:4", label: "竖图" },
   { key: "4:3", label: "横图" },
   { key: "9:16", label: "手机" },
@@ -70,6 +70,8 @@ type CreateScreenProps = {
   pickImages: () => void;
   size: string;
   setSize: (size: string) => void;
+  /** 实际下发的比例：选了「原图」时为参考图匹配比例，文生图为 1:1 */
+  resolvedSize: string;
   resolution: string;
   setResolution: (resolution: string) => void;
   imageQuality: string;
@@ -114,6 +116,7 @@ export function CreateScreen(props: CreateScreenProps) {
     pickImages,
     size,
     setSize,
+    resolvedSize,
     resolution,
     setResolution,
     imageQuality,
@@ -198,7 +201,7 @@ export function CreateScreen(props: CreateScreenProps) {
           <View style={styles.generationMetaRow}>
             <Text style={styles.generationMetaLabel}>尺寸</Text>
             <Text style={styles.generationMetaValue}>
-              {size} ·{" "}
+              {resolvedSize} ·{" "}
               {resolution === "std" ? "标准" : resolution.toUpperCase()}
             </Text>
           </View>
@@ -384,6 +387,11 @@ export function CreateScreen(props: CreateScreenProps) {
           value={size}
           onChange={setSize}
         />
+        {size === "auto" && mode === "edit" && refs.length > 0 && (
+          <Text style={styles.sizeHint}>
+            按参考图比例 {resolvedSize} 输出，像素由清晰度决定
+          </Text>
+        )}
 
         <OptionRow
           label="清晰度"
@@ -662,6 +670,14 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     lineHeight: 16,
     marginTop: 8,
+    marginBottom: 2,
+  },
+  sizeHint: {
+    color: "rgba(15,23,41,.55)",
+    fontSize: 11,
+    fontWeight: "700",
+    lineHeight: 16,
+    marginTop: 6,
     marginBottom: 2,
   },
 
