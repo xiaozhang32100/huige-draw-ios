@@ -12,7 +12,7 @@ import {
   nearestAspectRatio,
   RefImage,
 } from "../lib/api";
-import { makeId, makeUploadableRef, sleep } from "../lib/app-utils";
+import { deleteResultFiles, makeId, makeUploadableRef } from "../lib/app-utils";
 import { friendlyErrorMessage } from "../lib/errors";
 import { persistImage } from "../lib/image-store";
 import type { Mode } from "../types";
@@ -77,8 +77,10 @@ export function useGeneration(params: UseGenerationParams) {
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressText, setProgressText] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [showGenerationPage, setShowGenerationPage] = useState(false);
   const progressTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startedAtRef = useRef(0);
   const generateAbortRef = useRef<AbortController | null>(null);
 
   useEffect(
@@ -90,6 +92,8 @@ export function useGeneration(params: UseGenerationParams) {
   );
 
   function startProgress(label: string) {
+    startedAtRef.current = Date.now();
+    setElapsedSeconds(0);
     setProgress(0.08);
     setProgressText(label);
     if (progressTimer.current) clearInterval(progressTimer.current);
@@ -97,6 +101,7 @@ export function useGeneration(params: UseGenerationParams) {
       setProgress((p) =>
         Math.min(0.92, p + (p < 0.45 ? 0.06 : p < 0.75 ? 0.025 : 0.01)),
       );
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
     }, 900);
   }
 
@@ -107,17 +112,16 @@ export function useGeneration(params: UseGenerationParams) {
     }
     setProgress(0);
     setProgressText(label);
+    setElapsedSeconds(0);
   }
 
-  async function finishProgress(label: string) {
+  function finishProgress(label: string) {
     if (progressTimer.current) {
       clearInterval(progressTimer.current);
       progressTimer.current = null;
     }
     setProgressText(label);
     setProgress(1);
-    await sleep(450);
-    stopProgress("");
   }
 
   async function pickImages() {
@@ -148,8 +152,12 @@ export function useGeneration(params: UseGenerationParams) {
 
   function cancelGenerate() {
     if (!generating) return;
+    // 先立即退出生成页并恢复可操作状态，给用户明确反馈；
+    // 后台请求同时 abort，返回后由 runGenerate 的取消检查丢弃结果。
     generateAbortRef.current?.abort();
-    setProgressText("正在取消生成...");
+    stopProgress("");
+    setShowGenerationPage(false);
+    setGenerating(false);
   }
 
   async function runGenerate() {
@@ -168,6 +176,11 @@ export function useGeneration(params: UseGenerationParams) {
       );
     const controller = new AbortController();
     generateAbortRef.current = controller;
+    const cancelled = () => controller.signal.aborted;
+    const abortTask = () => {
+      stopProgress("");
+      setShowGenerationPage(false);
+    };
     setShowGenerationPage(true);
     onStart?.();
     setGenerating(true);
@@ -199,6 +212,11 @@ export function useGeneration(params: UseGenerationParams) {
               signal: controller.signal,
               ...formatPayload,
             });
+      // 取消可能发生在请求返回的瞬间：已取消就丢弃结果，不落盘、不入库、不弹窗。
+      if (cancelled()) {
+        abortTask();
+        return;
+      }
       const item: GenerateResult = {
         ...raw,
         id: makeId(),
@@ -210,13 +228,24 @@ export function useGeneration(params: UseGenerationParams) {
       try {
         saved = await persistImage(item);
       } catch (saveError) {
+        if (cancelled()) {
+          abortTask();
+          return;
+        }
         Alert.alert(
           "生成成功，但本地保存失败",
           friendlyErrorMessage(saveError),
         );
       }
+      if (cancelled()) {
+        // 落盘期间被取消：删除刚写入的本地文件，避免留下无主文件。
+        await deleteResultFiles([saved]);
+        abortTask();
+        return;
+      }
       addResult(saved);
-      await finishProgress("生成完成");
+      finishProgress("生成完成");
+      stopProgress("");
       setShowGenerationPage(false);
       onSaved(saved);
       // 接口可能静默忽略 output_format（请求 GIF/SVG 却返回 PNG），
@@ -230,6 +259,11 @@ export function useGeneration(params: UseGenerationParams) {
           `接口实际返回的是 ${formatLabel(actualFormat)}，不是所选的 ${formatLabel(effectiveFormat)}（可能是当前接口未开通该格式）。已按 ${formatLabel(actualFormat)} 保存为 .${formatExtension(actualFormat)} 文件。`,
         );
       }
+      const notice = saved.notice;
+      if (notice) {
+        // 多图降级为单图时提示用户；延迟一点避开预览弹窗的过渡动画。
+        setTimeout(() => Alert.alert("参考图已降级", notice), 500);
+      }
     } catch (e) {
       stopProgress();
       setShowGenerationPage(false);
@@ -237,13 +271,14 @@ export function useGeneration(params: UseGenerationParams) {
         /已取消生成/.test(String((e as { message?: unknown })?.message || e))
       ) {
         setProgressText("");
-      } else {
+      } else if (!cancelled()) {
         Alert.alert("生成失败", friendlyErrorMessage(e));
       }
     } finally {
-      if (generateAbortRef.current === controller)
+      if (generateAbortRef.current === controller) {
         generateAbortRef.current = null;
-      setGenerating(false);
+        setGenerating(false);
+      }
     }
   }
 
@@ -255,6 +290,7 @@ export function useGeneration(params: UseGenerationParams) {
     generating,
     progress,
     progressText,
+    elapsedSeconds,
     showGenerationPage,
     runGenerate,
     cancelGenerate,

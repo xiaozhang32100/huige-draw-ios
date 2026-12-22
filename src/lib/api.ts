@@ -65,7 +65,7 @@ export const IMAGE_MODEL_PRESETS = [
 export const IMAGE_QUALITY_OPTIONS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const DEFAULT_IMAGE_QUALITY: (typeof IMAGE_QUALITY_OPTIONS)[number] = 'auto';
 
-export type GenerateResult = { id?: string; type: 'image'; url: string; localUri?: string; prompt?: string; revised_prompt?: string; elapsed?: number; createdAt?: number; format?: ImageFormat; mimeType?: string };
+export type GenerateResult = { id?: string; type: 'image'; url: string; localUri?: string; prompt?: string; revised_prompt?: string; elapsed?: number; createdAt?: number; format?: ImageFormat; mimeType?: string; notice?: string };
 // 生图协议：openai = OpenAI 兼容 Images API（GPT / Grok / 各类中转），
 // gemini = Google generateContent / inlineData（gemini-*-image、imagen 系列）。
 export type ImageModelOption = { id: string; protocol: ImageProtocol };
@@ -170,8 +170,10 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   try {
     return await fetch(url, { ...fetchOptions, signal: controller.signal });
   } catch (e: unknown) {
+    // 先看外部取消：不同平台 abort 抛出的错误类型不一致（AbortError / Network request failed），
+    // 只要用户主动取消就统一转成"已取消生成"，避免误弹"生成失败"。
+    if (externalSignal?.aborted) throw new ApiError('已取消生成');
     if (errorField(e, 'name') === 'AbortError') {
-      if (externalSignal?.aborted) throw new ApiError('已取消生成');
       throw new ApiError(
         `请求超时（已等待 ${Math.round(timeoutMs / 1000)} 秒），请检查网络或稍后重试`,
       );
@@ -223,7 +225,15 @@ async function readAsBase64(uri: string): Promise<string> {
 
 function firstString(...values: unknown[]): string {
   for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'string') {
+      // 超长字符串（多为 base64）首尾不会带空白，跳过整串 trim 避免复制几 MB。
+      if (value.length > 4096) {
+        const head = value[0];
+        const tail = value[value.length - 1];
+        if (head && tail && !/\s/.test(head) && !/\s/.test(tail)) return value;
+      }
+      if (value.trim()) return value.trim();
+    }
     if (Array.isArray(value)) {
       const nested = firstString(...value);
       if (nested) return nested;
@@ -256,8 +266,13 @@ function normalizeMaybeBase64(value: string, format?: ImageFormat) {
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:image/') || trimmed.startsWith('file:')) return trimmed;
   if (trimmed.startsWith('//')) return `https:${trimmed}`;
   if (trimmed.startsWith('/')) return trimmed;
-  if (/^[A-Za-z0-9+/=\r\n]+$/.test(trimmed) && trimmed.length > 100) {
-    return `data:${formatMime(format)};base64,` + trimmed.replace(/\s+/g, '');
+  if (trimmed.length > 100) {
+    // 大 base64 串避免整串正则：前 256 字符符合 base64 字符集即按 base64 处理，
+    // 只有含换行时才做整串去空白，避免复制几 MB 字符串。
+    if (/^[A-Za-z0-9+/=\r\n]+$/.test(trimmed.slice(0, 256))) {
+      const clean = /[\r\n]/.test(trimmed) ? trimmed.replace(/\s+/g, '') : trimmed;
+      return `data:${formatMime(format)};base64,` + clean;
+    }
   }
   return trimmed;
 }
@@ -315,7 +330,9 @@ async function apiPost(config: DirectApiConfig, path: string, body: unknown, sig
     body: JSON.stringify(body),
     signal,
   });
+  if (signal?.aborted) throw new ApiError('已取消生成');
   const text = await res.text();
+  if (signal?.aborted) throw new ApiError('已取消生成');
   const json = readJsonBody(text);
   if (!res.ok || json.error) throw badResponseError(res, json);
   return json;
@@ -710,10 +727,14 @@ export async function editImage(config: DirectApiConfig, payload: { prompt: stri
   }
   // input_fidelity 只有 gpt-image 系列认，其它模型传了可能直接 400。
   const supportsFidelity = isGptImageModel(config.imageModel);
-  // 多图必须用 image[] 字段名，重复的 image 字段多数网关只取最后一张（等于只有一张生效）。
-  const imageField = payload.images.length > 1 ? 'image[]' : 'image';
+  // 多图字段兼容策略：官方 edits 多图用 image[]；部分中转站只认重复的 image 字段，
+  // 还有的仅支持单图。按 array → repeat → single 依次降级，single 成功时附带提示。
+  type ImageFieldMode = 'array' | 'repeat' | 'single';
+  const modes: ImageFieldMode[] = payload.images.length > 1 ? ['array', 'repeat', 'single'] : ['single'];
+  const fieldNameFor = (mode: ImageFieldMode) => (mode === 'array' ? 'image[]' : 'image');
+  const imagesFor = (mode: ImageFieldMode) => (mode === 'single' ? payload.images.slice(0, 1) : payload.images);
 
-  const buildForm = (withFidelity: boolean) => {
+  const buildForm = (withFidelity: boolean, mode: ImageFieldMode) => {
     const form = new FormData();
     form.append('model', config.imageModel);
     form.append('prompt', prompt);
@@ -727,41 +748,69 @@ export async function editImage(config: DirectApiConfig, payload: { prompt: stri
     }
     // 默认 low 只保留大意，人脸/材质/文字会漂；high 才是真正"照着改"。
     if (supportsFidelity && withFidelity) form.append('input_fidelity', 'high');
-    payload.images.forEach((img, i) => {
-      form.append(imageField, { uri: img.uri, name: img.name || `ref-${i + 1}.png`, type: img.mimeType || 'image/png' } as unknown as Blob);
+    const field = fieldNameFor(mode);
+    imagesFor(mode).forEach((img, i) => {
+      form.append(field, { uri: img.uri, name: img.name || `ref-${i + 1}.png`, type: img.mimeType || 'image/png' } as unknown as Blob);
     });
     return form;
   };
 
   let lastError: unknown = null;
-  for (const ep of ['/v1/images/edits', '/v1/images/edit']) {
-    let withFidelity = supportsFidelity;
-    // 第二轮只在"网关不认识 input_fidelity"时发生，用于降级兼容老中转。
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const form = buildForm(withFidelity);
-      try {
-        const res = await fetchWithTimeout(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal });
+  outer: for (const ep of ['/v1/images/edits', '/v1/images/edit']) {
+    for (const mode of modes) {
+      let withFidelity = supportsFidelity;
+      let nextMode = false;
+      let nextEndpoint = false;
+      // 第二轮只在"网关不认识 input_fidelity"时发生，用于降级兼容老中转。
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const form = buildForm(withFidelity, mode);
+        let res: Response;
+        try {
+          res = await fetchWithTimeout(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal });
+        } catch (e: unknown) {
+          const raw = String(errorField(e, 'raw') || errorField(e, 'message') || e);
+          if (/已取消生成/.test(raw)) throw e;
+          lastError = e;
+          if (/404|not found|Invalid URL|unsupported|not compatible/i.test(raw)) {
+            nextEndpoint = true;
+            break;
+          }
+          throw e;
+        }
+        if (payload.signal?.aborted) throw new ApiError('已取消生成');
         const json = readJsonBody(await res.text());
+        if (payload.signal?.aborted) throw new ApiError('已取消生成');
         if (res.ok && !json.error) {
           json.baseUrl = baseUrl;
-          return assertImageResult(json, outputFormat || undefined);
+          const result = assertImageResult(json, outputFormat || undefined);
+          if (mode === 'single' && payload.images.length > 1) {
+            return { ...result, notice: '当前接口仅支持单张参考图，已使用第一张图改图。' };
+          }
+          return result;
         }
         const err = badResponseError(res, json);
         lastError = err;
-        // 判定用服务端原文，保持与改造前一致的降级条件。
+        // 判定用服务端原文。
         const raw = err.raw || '';
-        if (withFidelity && res.status >= 400 && res.status < 500 && /input_fidelity|unknown|unrecognized|unsupported|invalid.*(param|field|argument)/i.test(raw)) {
+        const clientError = res.status >= 400 && res.status < 500;
+        // 多图字段/数量不被支持：降级到下一个字段方案（array → repeat → single）。
+        if (clientError && mode !== 'single' && /image|multiple|array|too many|count|only one|number of|single/i.test(raw)) {
+          nextMode = true;
+          break;
+        }
+        // 网关不认识 input_fidelity：去掉该字段重试一次。
+        if (clientError && withFidelity && /input_fidelity|(unsupported|unknown|unrecognized|invalid).{0,40}(param|field|argument)/i.test(raw)) {
           withFidelity = false;
           continue;
         }
-        if (!/404|not found|Invalid URL/i.test(raw)) throw err;
-        break;
-      } catch (e: unknown) {
-        lastError = e;
-        const raw = String(errorField(e, 'raw') || errorField(e, 'message') || e);
-        if (!/404|not found|Invalid URL|unsupported|not compatible/i.test(raw)) throw e;
-        break;
+        if (/404|not found|Invalid URL/i.test(raw)) {
+          nextEndpoint = true;
+          break;
+        }
+        throw err;
       }
+      if (nextEndpoint) continue outer;
+      if (nextMode) continue;
     }
   }
   throw lastError ?? new ApiError('参考图编辑接口调用失败，请稍后重试');

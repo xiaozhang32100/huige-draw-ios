@@ -60,6 +60,7 @@ type CreateScreenProps = {
   generating: boolean;
   progress: number;
   progressText: string;
+  elapsedSeconds: number;
   showGenerationPage: boolean;
   mode: Mode;
   setMode: (mode: Mode) => void;
@@ -106,6 +107,7 @@ export function CreateScreen(props: CreateScreenProps) {
     generating,
     progress,
     progressText,
+    elapsedSeconds,
     showGenerationPage,
     mode,
     setMode,
@@ -171,7 +173,13 @@ export function CreateScreen(props: CreateScreenProps) {
           </Text>
           <Text style={styles.generationSub}>
             {progressText || "正在排队渲染画面，请保持应用在前台。"}
+            {elapsedSeconds > 0 ? ` · 已用 ${elapsedSeconds} 秒` : ""}
           </Text>
+          {elapsedSeconds >= 30 && (
+            <Text style={styles.generationTip}>
+              2.6 高画质 / 4K / GIF 通常需要 1~2 分钟，可随时点击下方取消
+            </Text>
+          )}
         </View>
 
         <View style={styles.generationProgressCard}>
@@ -408,12 +416,21 @@ export function CreateScreen(props: CreateScreenProps) {
         )}
 
         {/gpt-image/i.test(imageModel) && (
-          <OptionRow
-            label="画质"
-            options={qualityOptions}
-            value={imageQuality}
-            onChange={setImageQuality}
-          />
+          <>
+            <OptionRow
+              label="画质"
+              options={qualityOptions}
+              value={imageQuality}
+              onChange={setImageQuality}
+            />
+            {imageQuality !== "auto" && imageQuality !== "low" && (
+              <Text style={styles.formatHint}>
+                画质「{QUALITY_LABELS[imageQuality] ?? imageQuality}
+                」生成更慢，2.6 通常需要 1~2
+                分钟；追求速度可选「自动」或「低」。
+              </Text>
+            )}
+          </>
         )}
 
         <OptionRow
@@ -423,6 +440,13 @@ export function CreateScreen(props: CreateScreenProps) {
           value={effectiveFormat}
           onChange={chooseFormat}
         />
+
+        {(effectiveFormat === "gif" || effectiveFormat === "svg") && (
+          <Text style={styles.formatHint}>
+            {effectiveFormat === "gif" ? "GIF 动图" : "SVG 矢量图"}
+            生成比静态图更慢，请耐心等待，可随时点击「取消生成」。
+          </Text>
+        )}
 
         {!formatSupported && (
           <Text style={styles.modelWarn}>
@@ -804,6 +828,13 @@ const styles = StyleSheet.create({
     color: C.muted,
     fontSize: 12,
     lineHeight: 19,
+    fontWeight: "700",
+    marginTop: 6,
+  },
+  generationTip: {
+    color: "rgba(15,23,41,.52)",
+    fontSize: 11,
+    lineHeight: 17,
     fontWeight: "700",
     marginTop: 6,
   },

@@ -56,12 +56,30 @@ export async function makeUploadableRef(
   asset: { uri: string; fileName?: string | null; mimeType?: string | null },
   index = 0,
 ): Promise<RefImage> {
-  const converted = await ImageManipulator.manipulateAsync(asset.uri, [], {
+  const baseName =
+    asset.fileName?.replace(/\.[^.]+$/, "") || `ref-${Date.now()}-${index}`;
+  // 先转 JPEG 拿到尺寸；长边超过 2048 再缩一次，避免多张大图上传体积过大导致改图失败。
+  const first = await ImageManipulator.manipulateAsync(asset.uri, [], {
     compress: 0.92,
     format: ImageManipulator.SaveFormat.JPEG,
   });
-  const baseName =
-    asset.fileName?.replace(/\.[^.]+$/, "") || `ref-${Date.now()}-${index}`;
+  let converted = first;
+  const longest = Math.max(first.width || 0, first.height || 0);
+  if (longest > 2048) {
+    const scale = 2048 / longest;
+    converted = await ImageManipulator.manipulateAsync(
+      first.uri,
+      [
+        {
+          resize: {
+            width: Math.round(first.width * scale),
+            height: Math.round(first.height * scale),
+          },
+        },
+      ],
+      { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG },
+    );
+  }
   return {
     name: `${baseName}.jpg`,
     uri: converted.uri,

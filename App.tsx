@@ -145,6 +145,7 @@ function AppShell() {
     generating,
     progress,
     progressText,
+    elapsedSeconds,
     showGenerationPage,
     runGenerate,
     cancelGenerate,
@@ -298,6 +299,7 @@ function AppShell() {
                   generating={generating}
                   progress={progress}
                   progressText={progressText}
+                  elapsedSeconds={elapsedSeconds}
                   showGenerationPage={showGenerationPage}
                   mode={mode}
                   setMode={setMode}
