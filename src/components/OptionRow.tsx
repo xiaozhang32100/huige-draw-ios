@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { C } from "../theme";
+import { useThemedStyles } from "../theme";
+import type { ThemePalette } from "../theme";
 
 export type OptionItem<T extends string | number> = {
   key: T;
@@ -35,6 +36,7 @@ export function OptionRow<T extends string | number>({
   emptyText,
   last,
 }: OptionRowProps<T>) {
+  const styles = useThemedStyles(makeStyles);
   const isModel = variant === "model";
   return (
     <View style={[styles.toolRail, last && styles.toolRailLast]}>
@@ -85,56 +87,61 @@ export function OptionRow<T extends string | number>({
   );
 }
 
-const styles = StyleSheet.create({
-  toolRail: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 8,
-  },
-  toolRailLast: { marginBottom: 0 },
-  railLabel: {
-    width: 44,
-    color: "rgba(15,23,41,.54)",
-    fontSize: 11,
-    fontWeight: "900",
-  },
-  optionRow: { gap: 7, paddingRight: 8, alignItems: "center" },
-  miniChip: {
-    height: 28,
-    borderRadius: 999,
-    paddingHorizontal: 11,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,.72)",
-    borderWidth: 1,
-    borderColor: "rgba(15,23,41,.06)",
-  },
-  miniChipActive: {
-    backgroundColor: "rgba(61,90,254,.12)",
-    borderColor: "rgba(61,90,254,.34)",
-  },
-  miniChipText: { color: C.muted, fontSize: 11, fontWeight: "900" },
-  miniChipTextActive: { color: C.purple, fontSize: 11, fontWeight: "900" },
-  modelChip: {
-    height: 30,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,.72)",
-    borderWidth: 1,
-    borderColor: "rgba(15,23,41,.06)",
-  },
-  modelChipActive: {
-    backgroundColor: "rgba(61,90,254,.12)",
-    borderColor: "rgba(61,90,254,.40)",
-  },
-  modelChipText: { color: C.muted, fontSize: 12, fontWeight: "900" },
-  modelChipTextActive: { color: C.purple, fontSize: 12, fontWeight: "900" },
-  emptyText: { color: C.muted, fontSize: 11, fontWeight: "700" },
-  chipOff: { opacity: 0.42 },
-  chipTextOff: { color: "rgba(15,23,41,.38)" },
-  chipDisabled: { opacity: 0.48 },
-  pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
-});
+const makeStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    toolRail: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginBottom: 8,
+      paddingTop: t.festival ? 7 : 0,
+      borderTopWidth: t.festival ? 1 : 0,
+      borderTopColor: t.divider,
+      borderStyle: t.festival ? "dashed" : "solid",
+    },
+    toolRailLast: { marginBottom: 0 },
+    railLabel: {
+      width: 44,
+      color: t.muted,
+      fontSize: 11,
+      fontWeight: "900",
+    },
+    optionRow: { gap: 7, paddingRight: 8, alignItems: "center" },
+    miniChip: {
+      height: 28,
+      borderRadius: 999,
+      paddingHorizontal: 11,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.chipBg,
+      borderWidth: 1,
+      borderColor: t.chipBorder,
+    },
+    miniChipActive: {
+      backgroundColor: t.chipActiveBg,
+      borderColor: t.chipActiveBorder,
+    },
+    miniChipText: { color: t.muted, fontSize: 11, fontWeight: "900" },
+    miniChipTextActive: { color: t.accent, fontSize: 11, fontWeight: "900" },
+    modelChip: {
+      height: 30,
+      borderRadius: 999,
+      paddingHorizontal: 12,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.chipBg,
+      borderWidth: 1,
+      borderColor: t.chipBorder,
+    },
+    modelChipActive: {
+      backgroundColor: t.chipActiveBg,
+      borderColor: t.chipActiveBorder,
+    },
+    modelChipText: { color: t.muted, fontSize: 12, fontWeight: "900" },
+    modelChipTextActive: { color: t.accent, fontSize: 12, fontWeight: "900" },
+    emptyText: { color: t.muted, fontSize: 11, fontWeight: "700" },
+    chipOff: { opacity: 0.42 },
+    chipTextOff: { color: t.muted },
+    chipDisabled: { opacity: 0.48 },
+    pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
+  });

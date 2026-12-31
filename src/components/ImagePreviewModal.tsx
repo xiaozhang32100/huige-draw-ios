@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import {
   initialWindowMetrics,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { formatLabel, GenerateResult, ImageFormat } from "../lib/api";
 import { resultFormat } from "../lib/app-utils";
-import { C, glass, plain } from "../theme";
+import { glass, useTheme, useThemedStyles } from "../theme";
+import type { ThemePalette } from "../theme";
 
 type ImagePreviewModalProps = {
   item: GenerateResult | null;
@@ -40,6 +42,8 @@ export function ImagePreviewModal({
   const topInset = Math.max(insets.top, windowInsets?.top ?? 0);
   const bottomInset = Math.max(insets.bottom, windowInsets?.bottom ?? 0);
   const rightInset = Math.max(insets.right, windowInsets?.right ?? 0);
+  const t = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Modal visible={!!item} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalRoot}>
@@ -119,6 +123,13 @@ export function ImagePreviewModal({
                     ]}
                     onPress={() => onEdit(item)}
                   >
+                    <LinearGradient
+                      colors={t.accentGradient}
+                      start={{ x: 0.05, y: 0 }}
+                      end={{ x: 0.95, y: 1 }}
+                      style={styles.modalActionHotFill}
+                      pointerEvents="none"
+                    />
                     <Text style={styles.modalActionHotText}>再改</Text>
                   </Pressable>
                 </View>
@@ -145,86 +156,97 @@ export function ImagePreviewModal({
   );
 }
 
-const styles = StyleSheet.create({
-  modalRoot: { flex: 1, backgroundColor: "#070a10" },
-  modalSafe: { flex: 1, backgroundColor: "#070a10" },
-  modalClose: {
-    position: "absolute",
-    zIndex: 20,
-    elevation: 12,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "rgba(0,0,0,.42)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalImg: { flex: 1, width: "100%" },
-  modalFallback: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  modalFallbackTitle: {
-    color: "rgba(255,255,255,.86)",
-    fontSize: 15,
-    fontWeight: "900",
-  },
-  modalFallbackSub: {
-    color: "rgba(255,255,255,.52)",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  modalPanel: {
-    ...glass,
-    // 底部面板压在深色背景上，提高不透明度保证文字对比度。
-    backgroundColor: "rgba(255,255,255,.96)",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    padding: 18,
-    borderBottomWidth: 0,
-  },
-  modalTitle: {
-    color: C.ink,
-    fontSize: 17,
-    fontWeight: "900",
-  },
-  modalTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 8,
-  },
-  modalFormat: {
-    color: C.purple,
-    fontSize: 11,
-    fontWeight: "900",
-    backgroundColor: "rgba(61,90,254,.10)",
-    borderRadius: 999,
-    overflow: "hidden",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  modalPrompt: { color: C.muted, lineHeight: 20 },
-  modalActions: { flexDirection: "row", gap: 9, marginTop: 14 },
-  modalAction: {
-    ...plain,
-    flex: 1,
-    height: 48,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalActionText: { color: C.ink, fontSize: 13, fontWeight: "900" },
-  modalActionHot: {
-    flex: 1,
-    height: 48,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: C.purple,
-  },
-  modalActionHotText: { color: C.onAccent, fontSize: 13, fontWeight: "900" },
-  pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
-});
+const makeStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    modalRoot: { flex: 1, backgroundColor: "#070a10" },
+    modalSafe: { flex: 1, backgroundColor: "#070a10" },
+    modalClose: {
+      position: "absolute",
+      zIndex: 20,
+      elevation: 12,
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: "rgba(0,0,0,.42)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    modalImg: { flex: 1, width: "100%" },
+    modalFallback: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    modalFallbackTitle: {
+      color: "rgba(255,255,255,.86)",
+      fontSize: 15,
+      fontWeight: "900",
+    },
+    modalFallbackSub: {
+      color: "rgba(255,255,255,.52)",
+      fontSize: 12,
+      fontWeight: "700",
+    },
+    modalPanel: {
+      ...glass,
+      // 底部面板压在深色背景上，提高不透明度保证文字对比度。
+      backgroundColor: t.modalPanelBg,
+      borderColor: t.cardBorder,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      padding: 18,
+      borderBottomWidth: 0,
+    },
+    modalTitle: {
+      color: t.ink,
+      fontSize: 17,
+      fontWeight: "900",
+    },
+    modalTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 8,
+    },
+    modalFormat: {
+      color: t.accent,
+      fontSize: 11,
+      fontWeight: "900",
+      backgroundColor: t.accentSoft,
+      borderRadius: 999,
+      overflow: "hidden",
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    modalPrompt: { color: t.muted, lineHeight: 20 },
+    modalActions: { flexDirection: "row", gap: 9, marginTop: 14 },
+    modalAction: {
+      flex: 1,
+      height: 48,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.chipBg,
+      borderWidth: 1,
+      borderColor: t.chipBorder,
+    },
+    modalActionText: { color: t.ink, fontSize: 13, fontWeight: "900" },
+    modalActionHot: {
+      flex: 1,
+      height: 48,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.accentStrong,
+      borderWidth: 1,
+      borderColor: t.accentGradientBorder,
+      overflow: "hidden",
+    },
+    modalActionHotFill: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 19,
+    },
+    modalActionHotText: { color: t.onAccent, fontSize: 13, fontWeight: "900" },
+    pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
+  });

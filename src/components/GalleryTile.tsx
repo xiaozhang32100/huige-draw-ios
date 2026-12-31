@@ -2,8 +2,10 @@ import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { GenerateResult } from "../lib/api";
+import { useTheme, useThemedStyles } from "../theme";
+import type { ThemePalette } from "../theme";
 
 type GalleryTileProps = {
   item: GenerateResult;
@@ -21,6 +23,8 @@ function GalleryTileImpl({ item, tall, onOpen, onEdit }: GalleryTileProps) {
   // 记录加载失败的 uri：文件被清理 / 地址失效时显示占位而不是空白卡片。
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const failed = failedUri === uri;
+  const t = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Pressable
       style={({ pressed }) => [
@@ -32,7 +36,7 @@ function GalleryTileImpl({ item, tall, onOpen, onEdit }: GalleryTileProps) {
     >
       {failed ? (
         <View style={styles.tileFallback}>
-          <Ionicons name="image-outline" size={26} color="rgba(15,23,41,.32)" />
+          <Ionicons name="image-outline" size={26} color={t.muted} />
           <Text style={styles.tileFallbackText}>图片加载失败</Text>
         </View>
       ) : (
@@ -48,7 +52,7 @@ function GalleryTileImpl({ item, tall, onOpen, onEdit }: GalleryTileProps) {
         />
       )}
       <LinearGradient
-        colors={["rgba(0,0,0,0)", "rgba(0,0,0,.58)"]}
+        colors={t.shadeGradient}
         style={styles.tileShade}
         pointerEvents="none"
       />
@@ -68,7 +72,7 @@ function GalleryTileImpl({ item, tall, onOpen, onEdit }: GalleryTileProps) {
         style={({ pressed }) => [styles.tileEdit, pressed && styles.pressed]}
         onPress={() => onEdit(item)}
       >
-        <Ionicons name="create-outline" size={15} color="#fff" />
+        <Ionicons name="create-outline" size={15} color={t.tileEditIcon} />
       </Pressable>
     </Pressable>
   );
@@ -79,54 +83,62 @@ export const GalleryTile = React.memo(
   (prev, next) => prev.item === next.item && prev.tall === next.tall,
 );
 
-const styles = StyleSheet.create({
-  tileMeta: { position: "absolute", left: 12, right: 12, bottom: 12 },
-  tileSub: {
-    color: "rgba(255,255,255,.80)",
-    fontSize: 10,
-    fontWeight: "700",
-    marginTop: 3,
-  },
-  tile: {
-    width: "48%",
-    minHeight: 158,
-    borderRadius: 20,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.12)",
-    backgroundColor: "rgba(255,255,255,.72)",
-  },
-  tileTall: { minHeight: 214 },
-  tileImg: { width: "100%", height: "100%", position: "absolute" },
-  tileShade: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  tileText: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "900",
-  },
-  tileEdit: {
-    position: "absolute",
-    right: 10,
-    top: 10,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(15,23,41,.55)",
-  },
-  tileFallback: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  tileFallbackText: {
-    color: "rgba(15,23,41,.45)",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  pressed: { opacity: 0.86, transform: [{ scale: 0.985 }] },
-});
+const makeStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    tileMeta: { position: "absolute", left: 12, right: 12, bottom: 12 },
+    tileSub: {
+      color: t.onImageSub,
+      fontSize: 10,
+      fontWeight: "700",
+      marginTop: 3,
+    },
+    tile: {
+      width: "48%",
+      minHeight: 158,
+      borderRadius: 20,
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      backgroundColor: t.tileBg,
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.13 : 0,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: t.festival ? 4 : 0,
+    },
+    tileTall: { minHeight: 214 },
+    tileImg: { width: "100%", height: "100%", position: "absolute" },
+    tileShade: {
+      ...StyleSheet.absoluteFillObject,
+    },
+    tileText: {
+      color: t.onImageText,
+      fontSize: 11,
+      fontWeight: "900",
+    },
+    tileEdit: {
+      position: "absolute",
+      right: 10,
+      top: 10,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.tileEditBg,
+      borderWidth: 1,
+      borderColor: t.tileEditBorder,
+    },
+    tileFallback: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    tileFallbackText: {
+      color: t.muted,
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    pressed: { opacity: 0.86, transform: [{ scale: 0.985 }] },
+  });

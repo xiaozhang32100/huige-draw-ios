@@ -8,8 +8,10 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
-import { C } from "../theme";
+import { LinearGradient } from "expo-linear-gradient";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useTheme, useThemedStyles } from "../theme";
+import type { ThemePalette } from "../theme";
 
 export type PromptPreset = { tag: string; title: string; prompt: string };
 
@@ -58,16 +60,25 @@ export function PromptPlazaModal({
   onClose,
   onPick,
 }: PromptPlazaModalProps) {
+  const t = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={styles.modalSafe}>
+        <LinearGradient
+          colors={t.bgGradient}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
         <View style={styles.plazaModalHeader}>
           <View>
             <Text style={styles.plazaModalKicker}>PROMPT PLAZA</Text>
             <Text style={styles.plazaModalTitle}>提示词广场</Text>
           </View>
           <Pressable style={styles.modalCloseSmall} onPress={onClose}>
-            <Ionicons name="close" size={22} color={C.ink} />
+            <Ionicons name="close" size={22} color={t.ink} />
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.plazaModalBody}>
@@ -90,69 +101,70 @@ export function PromptPlazaModal({
   );
 }
 
-const styles = StyleSheet.create({
-  plazaModalHeader: {
-    paddingTop: Platform.OS === "ios" ? 14 : 8,
-    paddingHorizontal: 18,
-    paddingBottom: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(15,23,41,.07)",
-  },
-  plazaModalKicker: {
-    color: C.purple,
-    fontSize: 10,
-    fontWeight: "900",
-    marginBottom: 5,
-  },
-  plazaModalTitle: { color: C.ink, fontSize: 22, fontWeight: "900" },
-  modalCloseSmall: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(255,255,255,.86)",
-    borderWidth: 1,
-    borderColor: C.hairSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  plazaModalBody: {
-    padding: 18,
-    paddingBottom: 36,
-    gap: 12,
-  },
-  plazaItem: {
-    borderRadius: 18,
-    backgroundColor: "rgba(255,255,255,.86)",
-    borderWidth: 1,
-    borderColor: C.hairSoft,
-    padding: 14,
-  },
-  plazaItemTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 10,
-  },
-  plazaItemTag: {
-    color: C.onAccent,
-    backgroundColor: C.amber,
-    overflow: "hidden",
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    fontSize: 10,
-    fontWeight: "900",
-  },
-  plazaItemTitle: { color: C.ink, fontSize: 16, fontWeight: "900" },
-  plazaItemPrompt: {
-    color: C.muted,
-    fontSize: 12,
-    lineHeight: 19,
-    fontWeight: "700",
-    marginTop: 8,
-  },
-  modalSafe: { flex: 1, backgroundColor: "#070a10" },
-});
+const makeStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    plazaModalHeader: {
+      paddingTop: Platform.OS === "ios" ? 14 : 8,
+      paddingHorizontal: 18,
+      paddingBottom: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      borderBottomWidth: 1,
+      borderBottomColor: t.divider,
+    },
+    plazaModalKicker: {
+      color: t.accent,
+      fontSize: 10,
+      fontWeight: "900",
+      marginBottom: 5,
+    },
+    plazaModalTitle: { color: t.ink, fontSize: 22, fontWeight: "900" },
+    modalCloseSmall: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: t.chipBg,
+      borderWidth: 1,
+      borderColor: t.chipBorder,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    plazaModalBody: {
+      padding: 18,
+      paddingBottom: 36,
+      gap: 12,
+    },
+    plazaItem: {
+      borderRadius: 18,
+      backgroundColor: t.cardBg,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 14,
+    },
+    plazaItemTop: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 10,
+    },
+    plazaItemTag: {
+      color: t.onAccent,
+      backgroundColor: t.accentSolid,
+      overflow: "hidden",
+      borderRadius: 999,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      fontSize: 10,
+      fontWeight: "900",
+    },
+    plazaItemTitle: { color: t.ink, fontSize: 16, fontWeight: "900" },
+    plazaItemPrompt: {
+      color: t.muted,
+      fontSize: 12,
+      lineHeight: 19,
+      fontWeight: "700",
+      marginTop: 8,
+    },
+    modalSafe: { flex: 1, backgroundColor: t.bg },
+  });

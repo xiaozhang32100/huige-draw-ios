@@ -32,6 +32,8 @@ export type SavedConfig = {
   imageFormat?: string;
   gifFrames?: number;
   gifFrameMs?: number;
+  /** 新春主题开关（缺省按季节窗口决定：窗口内默认开，节后默认关） */
+  festivalTheme?: boolean;
   // 旧版字段：仅用于迁移 0.7.x 及更早的「生图接口 + 文本接口」单槽位存档。
   imageApiBase?: string;
   imageApiKey?: string;

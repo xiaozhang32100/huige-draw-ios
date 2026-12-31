@@ -158,22 +158,49 @@ function badResponseError(res: Response, json: Json): ApiError {
 // 统一拉满到 300s；测试连接等轻量请求另传短超时（快速失败）。
 const DEFAULT_TIMEOUT_MS = 300_000;
 const HEALTH_TIMEOUT_MS = 20_000;
+// 连接阶段快速失败（<5s）才自动重试：此时请求大概率还没被服务端处理；
+// 慢失败（含超时）不自动重试，避免重复消耗额度，交给用户点「重试」。
+const NETWORK_RETRY_WINDOW_MS = 5_000;
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
+type TextResponse = { res: Response; text: string };
+
+/**
+ * 发一次请求并读完响应体。
+ *
+ * 超时与外部取消必须覆盖「建立连接 → 等待响应头 → 读取响应体」全程。
+ * 旧实现拿到响应头就清掉定时器：响应体卡住时 XHR 会一直占着 iOS 同域连接
+ * （NSURLSession 默认每 host 6 条），连续几次后新请求全部排队直到失败，
+ * 表现为「生图几次后连不上接口，退出重进才恢复」。这里把 res.text() 也纳入
+ * 同一套超时/取消控制，请求结束时连接一定被释放。
+ */
+async function requestTextOnce(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<TextResponse> {
   const controller = new AbortController();
   const externalSignal = options.signal;
   const { signal: _signal, ...fetchOptions } = options;
   const abortFromExternal = () => controller.abort();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener('abort', abortFromExternal);
   try {
-    return await fetch(url, { ...fetchOptions, signal: controller.signal });
+    const res = await fetch(url, { ...fetchOptions, signal: controller.signal });
+    const text = await res.text();
+    // 响应体读完后再次确认外部取消：取消瞬间恰好返回的结果按取消处理。
+    if (externalSignal?.aborted) throw new ApiError('已取消生成');
+    return { res, text };
   } catch (e: unknown) {
+    if (e instanceof ApiError) throw e;
     // 先看外部取消：不同平台 abort 抛出的错误类型不一致（AbortError / Network request failed），
     // 只要用户主动取消就统一转成"已取消生成"，避免误弹"生成失败"。
     if (externalSignal?.aborted) throw new ApiError('已取消生成');
-    if (errorField(e, 'name') === 'AbortError') {
+    if (timedOut || errorField(e, 'name') === 'AbortError') {
       throw new ApiError(
         `请求超时（已等待 ${Math.round(timeoutMs / 1000)} 秒），请检查网络或稍后重试`,
       );
@@ -183,6 +210,42 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', abortFromExternal);
   }
+}
+
+/**
+ * 带一次快速失败重试的请求入口。
+ * 只重试「网络层错误（没拿到 HTTP 响应）、未取消、且第一次尝试在 5 秒内失败」的情况；
+ * 超时（ApiError）与 HTTP 错误不重试。
+ */
+async function requestText(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxRetries = 0,
+): Promise<TextResponse> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const startedAt = Date.now();
+    try {
+      return await requestTextOnce(url, options, timeoutMs);
+    } catch (e: unknown) {
+      lastError = e;
+      const elapsed = Date.now() - startedAt;
+      if (attempt >= maxRetries) {
+        console.warn(
+          `[api] 请求失败 ${options.method || 'GET'} ${url} 耗时 ${elapsed}ms：${String(errorField(e, 'message') || e)}`,
+        );
+        break;
+      }
+      if (e instanceof ApiError) break;
+      if (options.signal?.aborted) break;
+      if (elapsed >= NETWORK_RETRY_WINDOW_MS) break;
+      console.warn(
+        `[api] 网络层快速失败 ${options.method || 'GET'} ${url} 耗时 ${elapsed}ms，自动重试一次`,
+      );
+    }
+  }
+  throw lastError;
 }
 
 function normalizeBaseUrl(input: string) {
@@ -324,15 +387,12 @@ function contentText(value: unknown): string {
 
 async function apiPost(config: DirectApiConfig, path: string, body: unknown, signal?: AbortSignal): Promise<Json> {
   const baseUrl = normalizeBaseUrl(config.apiBase);
-  const res = await fetchWithTimeout(`${baseUrl}${path}`, {
+  const { res, text } = await requestText(`${baseUrl}${path}`, {
     method: 'POST',
     headers: headersFor(config),
     body: JSON.stringify(body),
     signal,
-  });
-  if (signal?.aborted) throw new ApiError('已取消生成');
-  const text = await res.text();
-  if (signal?.aborted) throw new ApiError('已取消生成');
+  }, DEFAULT_TIMEOUT_MS, 1);
   const json = readJsonBody(text);
   if (!res.ok || json.error) throw badResponseError(res, json);
   return json;
@@ -551,14 +611,13 @@ async function generateImageGemini(config: DirectApiConfig, payload: { prompt: s
       },
     });
     const call = async (withSize: boolean) => {
-      const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:predict`, {
+      const { res, text } = await requestText(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:predict`, {
         method: 'POST',
         headers: geminiHeaders(config),
         body: JSON.stringify(buildBody(withSize)),
         signal: payload.signal,
-      });
-      const json = readJsonBody(await res.text());
-      return { res, json };
+      }, DEFAULT_TIMEOUT_MS, 1);
+      return { res, json: readJsonBody(text) };
     };
     let { res, json } = await call(true);
     if ((!res.ok || json.error) && imageSize && rejectsImageSize(json)) {
@@ -598,14 +657,13 @@ async function generateImageGemini(config: DirectApiConfig, payload: { prompt: s
   };
 
   const call = async (withSize: boolean) => {
-    const res = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:generateContent`, {
+    const { res, text } = await requestText(`${baseUrl}/v1beta/models/${encodeURIComponent(config.imageModel)}:generateContent`, {
       method: 'POST',
       headers: geminiHeaders(config),
       body: JSON.stringify(buildBody(withSize)),
       signal: payload.signal,
-    });
-    const json = readJsonBody(await res.text());
-    return { res, json };
+    }, DEFAULT_TIMEOUT_MS, 1);
+    return { res, json: readJsonBody(text) };
   };
 
   let { res, json } = await call(true);
@@ -765,8 +823,11 @@ export async function editImage(config: DirectApiConfig, payload: { prompt: stri
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const form = buildForm(withFidelity, mode);
         let res: Response;
+        let json: Json;
         try {
-          res = await fetchWithTimeout(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal });
+          const r = await requestText(`${baseUrl}${ep}`, { method: 'POST', headers: config.apiKey?.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : undefined, body: form, signal: payload.signal }, DEFAULT_TIMEOUT_MS, 1);
+          res = r.res;
+          json = readJsonBody(r.text);
         } catch (e: unknown) {
           const raw = String(errorField(e, 'raw') || errorField(e, 'message') || e);
           if (/已取消生成/.test(raw)) throw e;
@@ -777,9 +838,6 @@ export async function editImage(config: DirectApiConfig, payload: { prompt: stri
           }
           throw e;
         }
-        if (payload.signal?.aborted) throw new ApiError('已取消生成');
-        const json = readJsonBody(await res.text());
-        if (payload.signal?.aborted) throw new ApiError('已取消生成');
         if (res.ok && !json.error) {
           json.baseUrl = baseUrl;
           const result = assertImageResult(json, outputFormat || undefined);
@@ -828,10 +886,10 @@ export async function fetchImageModels(config: { apiBase: string; apiKey: string
   const protocol = config.protocol || 'openai';
   if (protocol === 'gemini') {
     const baseUrl = normalizeGeminiBaseUrl(config.apiBase);
-    const res = await fetchWithTimeout(`${baseUrl}/v1beta/models?pageSize=1000`, {
+    const { res, text } = await requestText(`${baseUrl}/v1beta/models?pageSize=1000`, {
       headers: geminiHeaders(config, false),
-    }, MODELS_FETCH_TIMEOUT_MS);
-    const json = readJsonBody(await res.text());
+    }, MODELS_FETCH_TIMEOUT_MS, 1);
+    const json = readJsonBody(text);
     if (!res.ok || json.error) throw badResponseError(res, json);
     const models = asArray(json.models);
     const ids: string[] = models
@@ -846,10 +904,10 @@ export async function fetchImageModels(config: { apiBase: string; apiKey: string
     return Array.from(new Set(ids)).sort();
   }
   const baseUrl = normalizeBaseUrl(config.apiBase);
-  const res = await fetchWithTimeout(`${baseUrl}/v1/models`, {
+  const { res, text } = await requestText(`${baseUrl}/v1/models`, {
     headers: headersFor(config as DirectApiConfig, false),
-  }, MODELS_FETCH_TIMEOUT_MS);
-  const json = readJsonBody(await res.text());
+  }, MODELS_FETCH_TIMEOUT_MS, 1);
+  const json = readJsonBody(text);
   if (!res.ok || json.error) throw badResponseError(res, json);
   const pool = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
   const ids: string[] = pool
@@ -876,10 +934,10 @@ export async function health(config: DirectApiConfig) {
   let lastErr = '';
   for (const attempt of attempts) {
     try {
-      const res = await fetchWithTimeout(`${attempt.base}${attempt.path}`, {
+      const { res, text } = await requestText(`${attempt.base}${attempt.path}`, {
         headers: attempt.headers,
-      }, HEALTH_TIMEOUT_MS);
-      const json = readJsonBody(await res.text());
+      }, HEALTH_TIMEOUT_MS, 1);
+      const json = readJsonBody(text);
       if (!res.ok) throw badResponseError(res, json);
       return { ok: true, baseUrl: attempt.base, imageModel: config.imageModel, raw: json };
     } catch (e: unknown) {

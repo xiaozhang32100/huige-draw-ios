@@ -31,6 +31,7 @@ import {
   DEFAULT_TEXT_API_BASE,
   ENDPOINT_IDS,
   endpointLabel,
+  isFestivalSeason,
   LEGACY_CONFIG_KEY,
   normalizeModelOptions,
   SECURE_ENDPOINT_KEYS,
@@ -63,6 +64,10 @@ export function useConfigStore() {
   const [imageFormat, setImageFormat] = useState<ImageFormat>("png");
   const [gifFrames, setGifFrames] = useState(9);
   const [gifFrameMs, setGifFrameMs] = useState(200);
+  // 新春主题：季节窗口内默认开启，用户手动开关后以存档为准；过完元宵自动关闭。
+  const [festivalTheme, setFestivalTheme] = useState<boolean>(() =>
+    isFestivalSeason(),
+  );
   // 连接状态只对当前启动接口的最新配置有效：换接口或改配置后清空，避免显示过期结果。
   const [connected, setConnected] = useState("");
   // Keychain 是否已成功读取过：未确认前不回写，避免把已有凭证覆盖成空。
@@ -234,7 +239,13 @@ export function useConfigStore() {
           setImageFormat(savedFormat);
           setGifFrames(clampGifFrames(c.gifFrames));
           setGifFrameMs(clampGifFrameMs(c.gifFrameMs));
+          const inSeason = isFestivalSeason();
+          setFestivalTheme(
+            inSeason &&
+              (typeof c.festivalTheme === "boolean" ? c.festivalTheme : true),
+          );
         } else if (alive) {
+          setFestivalTheme(isFestivalSeason());
           // 没有配置存档但 Keychain 里有凭证（例如用户清过 App 数据）。
           const keys = [
             secureKeys[0],
@@ -301,6 +312,7 @@ export function useConfigStore() {
           imageFormat,
           gifFrames,
           gifFrameMs,
+          festivalTheme,
           ...(plainFallback ? { endpointKeys } : {}),
         }),
       ).catch(() => {});
@@ -313,6 +325,7 @@ export function useConfigStore() {
     imageFormat,
     gifFrames,
     gifFrameMs,
+    festivalTheme,
   ]);
 
   const checkHealth = useCallback(async () => {
@@ -455,6 +468,8 @@ export function useConfigStore() {
     setGifFrames,
     gifFrameMs,
     setGifFrameMs,
+    festivalTheme,
+    setFestivalTheme,
     connected,
     checkHealth,
     updateEndpoint,

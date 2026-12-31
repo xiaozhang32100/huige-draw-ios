@@ -174,6 +174,10 @@ export function useGeneration(params: UseGenerationParams) {
         "SVG 仅支持文生图",
         "以图改图不能输出 SVG 矢量图。请切回「文生图」，或把格式改为 PNG / GIF。",
       );
+    // 上一次任务若仍挂着（异常退出等），先 abort 释放连接，避免多条悬挂请求占满连接池。
+    if (generateAbortRef.current && !generateAbortRef.current.signal.aborted) {
+      generateAbortRef.current.abort();
+    }
     const controller = new AbortController();
     generateAbortRef.current = controller;
     const cancelled = () => controller.signal.aborted;
@@ -272,7 +276,11 @@ export function useGeneration(params: UseGenerationParams) {
       ) {
         setProgressText("");
       } else if (!cancelled()) {
-        Alert.alert("生成失败", friendlyErrorMessage(e));
+        // 慢失败 / 超时不自动重试（避免重复扣额度），由用户决定是否重试。
+        Alert.alert("生成失败", friendlyErrorMessage(e), [
+          { text: "关闭", style: "cancel" },
+          { text: "重试", onPress: () => void runGenerate() },
+        ]);
       }
     } finally {
       if (generateAbortRef.current === controller) {

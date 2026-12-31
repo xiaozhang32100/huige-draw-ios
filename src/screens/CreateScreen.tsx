@@ -6,7 +6,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   clampGifFrames,
   clampGifFrameMs,
@@ -26,7 +27,9 @@ import { endpointLabel } from "../config";
 import type { Mode } from "../types";
 import { OptionRow } from "../components/OptionRow";
 import type { OptionItem } from "../components/OptionRow";
-import { C } from "../theme";
+import { FuSeal, Lantern } from "../components/FestivalDecor";
+import { useTheme, useThemedStyles } from "../theme";
+import type { ThemePalette } from "../theme";
 
 const sizeOptions: OptionItem<string>[] = [
   { key: "auto", label: "原图" },
@@ -146,6 +149,9 @@ export function CreateScreen(props: CreateScreenProps) {
     onCancelGenerate,
   } = props;
 
+  const t = useTheme();
+  const styles = useThemedStyles(makeStyles);
+
   const modelOptions = imageModelOptions.map((m) => ({
     key: m.id,
     label: imageModelChipLabel(m.id),
@@ -167,6 +173,11 @@ export function CreateScreen(props: CreateScreenProps) {
     return (
       <View style={styles.generationPage}>
         <View style={styles.generationHero}>
+          {t.festival && (
+            <View style={styles.heroSeal}>
+              <FuSeal size={30} radius={7} fontSize={15} rotate="6deg" />
+            </View>
+          )}
           <Text style={styles.generationKicker}>GENERATING</Text>
           <Text style={styles.generationTitle}>
             {mode === "edit" ? "正在以图改图" : "正在生成图片"}
@@ -183,6 +194,16 @@ export function CreateScreen(props: CreateScreenProps) {
         </View>
 
         <View style={styles.generationProgressCard}>
+          {t.festival && (
+            <>
+              <View style={styles.miniLanternLeft}>
+                <Lantern size={22} text="福" />
+              </View>
+              <View style={styles.miniLanternRight}>
+                <Lantern size={20} text="春" />
+              </View>
+            </>
+          )}
           <View style={styles.generationRing}>
             <Text style={styles.generationPct}>
               {Math.round(progress * 100)}%
@@ -195,7 +216,14 @@ export function CreateScreen(props: CreateScreenProps) {
                 styles.progressFill,
                 { width: `${Math.round(progress * 100)}%` as const },
               ]}
-            />
+            >
+              <LinearGradient
+                colors={t.progressGradient}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
           </View>
         </View>
 
@@ -213,7 +241,9 @@ export function CreateScreen(props: CreateScreenProps) {
               {resolution === "std" ? "标准" : resolution.toUpperCase()}
             </Text>
           </View>
-          <View style={styles.generationMetaRow}>
+          <View
+            style={[styles.generationMetaRow, styles.generationMetaRowLast]}
+          >
             <Text style={styles.generationMetaLabel}>格式</Text>
             <Text style={styles.generationMetaValue}>
               {formatLabel(effectiveFormat)}
@@ -225,7 +255,11 @@ export function CreateScreen(props: CreateScreenProps) {
         </View>
 
         <Pressable style={styles.generationCancel} onPress={onCancelGenerate}>
-          <Ionicons name="close-circle-outline" size={19} color="#C2415A" />
+          <Ionicons
+            name="close-circle-outline"
+            size={19}
+            color={t.dangerText}
+          />
           <Text style={styles.cancelTaskText}>取消生成</Text>
         </Pressable>
       </View>
@@ -236,11 +270,22 @@ export function CreateScreen(props: CreateScreenProps) {
     <>
       <View style={styles.studioHero}>
         <View style={styles.specular} pointerEvents="none" />
-        <View style={styles.logoMark}>
-          <View style={styles.logoRing} />
-          <Ionicons name="sparkles" size={18} color={C.purple} />
-        </View>
-        <View style={styles.studioCopy}>
+        {t.festival && (
+          <View style={styles.heroSeal}>
+            <FuSeal size={30} radius={7} fontSize={15} rotate="6deg" />
+          </View>
+        )}
+        {t.festival ? (
+          <FuSeal size={48} radius={19} fontSize={24} rotate="-4deg" />
+        ) : (
+          <View style={styles.logoMark}>
+            <View style={styles.logoRing} />
+            <Ionicons name="sparkles" size={18} color={t.accent} />
+          </View>
+        )}
+        <View
+          style={[styles.studioCopy, t.festival && styles.studioCopyWithSeal]}
+        >
           <Text style={styles.studioKicker}>HUAREN AI</Text>
           <Text style={styles.studioTitle}>AI 创造 · 无限想象</Text>
           <Text style={styles.studioSub}>
@@ -262,10 +307,19 @@ export function CreateScreen(props: CreateScreenProps) {
             ]}
             onPress={() => setMode(m)}
           >
+            {m === mode && (
+              <LinearGradient
+                colors={t.accentGradient}
+                start={{ x: 0.1, y: 0 }}
+                end={{ x: 0.9, y: 1 }}
+                style={styles.modePillFill}
+                pointerEvents="none"
+              />
+            )}
             <Ionicons
               name={m === "generate" ? "text-outline" : "image-outline"}
               size={16}
-              color={m === mode ? C.onAccent : "rgba(15,23,41,.52)"}
+              color={m === mode ? t.onAccent : t.muted}
             />
             <Text
               style={
@@ -291,7 +345,7 @@ export function CreateScreen(props: CreateScreenProps) {
           style={styles.promptInputDock}
           multiline
           placeholder="一张 618 足浴盆电商主图，白色产品置于明亮浴室环境，干净高级，暖色灯光，商业摄影质感。"
-          placeholderTextColor="rgba(15,23,41,.38)"
+          placeholderTextColor={t.placeholder}
           value={prompt}
           onChangeText={setPrompt}
           editable={!generating}
@@ -307,6 +361,15 @@ export function CreateScreen(props: CreateScreenProps) {
           onPress={generating ? onCancelGenerate : onGenerate}
           disabled={!generating && generateDisabled}
         >
+          {!generating && !generateDisabled && (
+            <LinearGradient
+              colors={t.accentGradient}
+              start={{ x: 0.05, y: 0 }}
+              end={{ x: 0.95, y: 1 }}
+              style={styles.primaryFill}
+              pointerEvents="none"
+            />
+          )}
           <Text
             style={[
               styles.inlinePrimaryText,
@@ -324,11 +387,7 @@ export function CreateScreen(props: CreateScreenProps) {
           <Ionicons
             name={generating ? "close" : "sparkles"}
             size={18}
-            color={
-              !generating && generateDisabled
-                ? "rgba(15,23,41,.40)"
-                : C.onAccent
-            }
+            color={!generating && generateDisabled ? t.muted : t.onAccent}
           />
         </Pressable>
       </View>
@@ -346,14 +405,14 @@ export function CreateScreen(props: CreateScreenProps) {
             style={({ pressed }) => [styles.toolBox, pressed && styles.pressed]}
             onPress={onOpenPromptPlaza}
           >
-            <Ionicons name="albums-outline" size={18} color={C.purple} />
+            <Ionicons name="albums-outline" size={18} color={t.accent} />
             <Text style={styles.toolBoxText}>提示词</Text>
           </Pressable>
           <Pressable
             style={({ pressed }) => [styles.toolBox, pressed && styles.pressed]}
             onPress={pickImages}
           >
-            <Ionicons name="image-outline" size={18} color={C.purple} />
+            <Ionicons name="image-outline" size={18} color={t.accent} />
             <Text style={styles.toolBoxText}>
               {refs.length ? `参考 ${refs.length}/4` : "参考图"}
             </Text>
@@ -367,7 +426,7 @@ export function CreateScreen(props: CreateScreenProps) {
             onPress={() => setPrompt("")}
             disabled={!prompt}
           >
-            <Ionicons name="backspace-outline" size={18} color={C.purple} />
+            <Ionicons name="backspace-outline" size={18} color={t.accent} />
             <Text style={styles.toolBoxText}>清空</Text>
           </Pressable>
         </View>
@@ -520,397 +579,462 @@ export function CreateScreen(props: CreateScreenProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  specular: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    top: 0,
-    height: 1,
-    backgroundColor: "rgba(255,255,255,.95)",
-  },
-  sectionTitle: { color: C.ink, fontSize: 17, fontWeight: "900" },
-  studioHero: {
-    minHeight: 88,
-    borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,.82)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.12)",
-    padding: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 10,
-    overflow: "hidden",
-    shadowColor: "#5B6BFF",
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 7,
-  },
-  logoMark: {
-    width: 48,
-    height: 48,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(109,91,255,.12)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.30)",
-  },
-  logoRing: {
-    position: "absolute",
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 2,
-    borderColor: "rgba(18,184,200,.30)",
-  },
-  studioCopy: { flex: 1, minWidth: 0 },
-  studioKicker: {
-    color: C.purple,
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 0,
-    marginBottom: 4,
-  },
-  studioTitle: {
-    color: C.ink,
-    fontSize: 19,
-    lineHeight: 24,
-    fontWeight: "900",
-    letterSpacing: 0,
-  },
-  studioSub: {
-    color: C.muted,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: "700",
-    marginTop: 4,
-  },
-  modeSwitch: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 7,
-  },
-  modePill: {
-    width: "48.7%",
-    height: 40,
-    borderRadius: 15,
-    backgroundColor: "rgba(255,255,255,.72)",
-    borderWidth: 1,
-    borderColor: C.hairSoft,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
-  modePillActive: {
-    backgroundColor: "#3D5AFE",
-    borderColor: "rgba(15,23,41,.12)",
-  },
-  modePillText: { color: C.muted, fontSize: 13, fontWeight: "900" },
-  modePillTextActive: { color: C.onAccent, fontSize: 13, fontWeight: "900" },
-  composerCard: {
-    backgroundColor: "rgba(255,255,255,.84)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.16)",
-    borderRadius: 22,
-    padding: 14,
-    marginBottom: 11,
-    overflow: "hidden",
-    shadowColor: "#1F3355",
-    shadowOpacity: 0.1,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 8,
-  },
-  composerAura: {
-    position: "absolute",
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    right: -34,
-    top: -42,
-    backgroundColor: "rgba(18,184,200,.08)",
-  },
-  promptInputDock: {
-    minHeight: 90,
-    maxHeight: 134,
-    width: "100%",
-    color: C.ink,
-    fontSize: 14,
-    lineHeight: 22,
-    fontWeight: "600",
-    textAlignVertical: "top",
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    marginBottom: 8,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "rgba(15,23,41,.06)",
-    backgroundColor: "rgba(248,250,253,.92)",
-  },
-  promptHint: {
-    color: "rgba(15,23,41,.46)",
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: "700",
-    marginTop: 4,
-  },
-  toolPanel: {
-    backgroundColor: "rgba(255,255,255,.78)",
-    borderWidth: 1,
-    borderColor: "rgba(15,23,41,.07)",
-    borderRadius: 22,
-    padding: 12,
-    marginBottom: 16,
-  },
-  toolGrid: {
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    justifyContent: "space-between",
-    marginTop: 10,
-    marginBottom: 10,
-  },
-  toolBox: {
-    width: "31.5%",
-    height: 56,
-    borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,.74)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.12)",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 4,
-  },
-  toolBoxText: { color: C.ink, fontSize: 10, fontWeight: "900" },
+const makeStyles = (t: ThemePalette) =>
+  StyleSheet.create({
+    specular: {
+      position: "absolute",
+      left: 16,
+      right: 16,
+      top: 0,
+      height: 1,
+      backgroundColor: "rgba(255,255,255,.95)",
+    },
+    sectionTitle: { color: t.ink, fontSize: 17, fontWeight: "900" },
+    studioHero: {
+      minHeight: 88,
+      borderRadius: 22,
+      backgroundColor: t.cardBg,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 10,
+      overflow: "hidden",
+      position: "relative",
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.13 : 0.16,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 12 },
+      elevation: 7,
+    },
+    heroSeal: { position: "absolute", right: 12, top: 12, zIndex: 2 },
+    logoMark: {
+      width: 48,
+      height: 48,
+      borderRadius: 19,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(109,91,255,.12)",
+      borderWidth: 1,
+      borderColor: "rgba(61,90,254,.30)",
+    },
+    logoRing: {
+      position: "absolute",
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      borderWidth: 2,
+      borderColor: "rgba(18,184,200,.30)",
+    },
+    studioCopy: { flex: 1, minWidth: 0 },
+    studioCopyWithSeal: { paddingRight: 26 },
+    studioKicker: {
+      color: t.accent,
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: t.festival ? 1.2 : 0,
+      marginBottom: 4,
+    },
+    studioTitle: {
+      color: t.ink,
+      fontSize: 19,
+      lineHeight: 24,
+      fontWeight: "900",
+      letterSpacing: 0,
+    },
+    studioSub: {
+      color: t.muted,
+      fontSize: 11,
+      lineHeight: 16,
+      fontWeight: "700",
+      marginTop: 4,
+    },
+    modeSwitch: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginBottom: 7,
+    },
+    modePill: {
+      width: "48.7%",
+      height: 40,
+      borderRadius: 15,
+      backgroundColor: t.chipBg,
+      borderWidth: 1,
+      borderColor: t.chipBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+    },
+    modePillActive: {
+      borderColor: t.accentGradientBorder,
+      shadowColor: t.festival ? "#B71C1C" : t.shadow,
+      shadowOpacity: t.festival ? 0.26 : 0,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: t.festival ? 6 : 0,
+    },
+    modePillFill: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 15,
+    },
+    modePillText: { color: t.muted, fontSize: 13, fontWeight: "900" },
+    modePillTextActive: { color: t.onAccent, fontSize: 13, fontWeight: "900" },
+    composerCard: {
+      backgroundColor: t.cardBg,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      borderRadius: 22,
+      padding: 14,
+      marginBottom: 11,
+      overflow: "hidden",
+      position: "relative",
+      shadowColor: t.shadow,
+      shadowOpacity: 0.1,
+      shadowRadius: 24,
+      shadowOffset: { width: 0, height: 12 },
+      elevation: 8,
+    },
+    composerAura: {
+      position: "absolute",
+      width: 140,
+      height: 140,
+      borderRadius: 70,
+      right: -34,
+      top: -42,
+      backgroundColor: t.festival
+        ? "rgba(246,205,122,.18)"
+        : "rgba(18,184,200,.08)",
+    },
+    promptInputDock: {
+      minHeight: 90,
+      maxHeight: 134,
+      width: "100%",
+      color: t.ink,
+      fontSize: 14,
+      lineHeight: 22,
+      fontWeight: "600",
+      textAlignVertical: "top",
+      paddingHorizontal: 12,
+      paddingTop: 10,
+      paddingBottom: 10,
+      marginBottom: 10,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: t.inputBorder,
+      backgroundColor: t.inputBg,
+    },
+    promptHint: {
+      color: t.faint,
+      fontSize: 10,
+      lineHeight: 14,
+      fontWeight: "700",
+      marginTop: 4,
+    },
+    toolPanel: {
+      backgroundColor: t.panelBg,
+      borderWidth: 1,
+      borderColor: t.panelBorder,
+      borderRadius: 22,
+      padding: 12,
+      marginBottom: 16,
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.08 : 0,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: t.festival ? 4 : 0,
+    },
+    toolGrid: {
+      flexDirection: "row",
+      flexWrap: "nowrap",
+      justifyContent: "space-between",
+      marginTop: 10,
+      marginBottom: 10,
+    },
+    toolBox: {
+      width: "31.5%",
+      height: 56,
+      borderRadius: 16,
+      backgroundColor: t.boxBg,
+      borderWidth: 1,
+      borderColor: t.boxBorder,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      paddingHorizontal: 4,
+    },
+    toolBoxText: { color: t.ink, fontSize: 10, fontWeight: "900" },
 
-  formatHint: {
-    color: "rgba(15,23,41,.55)",
-    fontSize: 11,
-    fontWeight: "700",
-    lineHeight: 16,
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  sizeHint: {
-    color: "rgba(15,23,41,.55)",
-    fontSize: 11,
-    fontWeight: "700",
-    lineHeight: 16,
-    marginTop: 6,
-    marginBottom: 2,
-  },
+    formatHint: {
+      color: t.muted,
+      fontSize: 11,
+      fontWeight: "700",
+      lineHeight: 16,
+      marginTop: 8,
+      marginBottom: 2,
+    },
+    sizeHint: {
+      color: t.muted,
+      fontSize: 11,
+      fontWeight: "700",
+      lineHeight: 16,
+      marginTop: 6,
+      marginBottom: 2,
+    },
 
-  modelWarn: {
-    color: "#B45309",
-    fontSize: 11,
-    fontWeight: "800",
-    lineHeight: 16,
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  inlinePrimary: {
-    height: 50,
-    borderRadius: 16,
-    backgroundColor: C.amber,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    marginTop: 0,
-    marginBottom: 0,
-    shadowColor: C.purple,
-    shadowOpacity: 0.3,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
-  },
-  inlinePrimaryOff: {
-    backgroundColor: "rgba(15,23,41,.09)",
-  },
-  cancelPrimary: {
-    backgroundColor: "#D14D62",
-  },
-  inlinePrimaryText: {
-    color: "rgba(255,255,255,.90)",
-    fontSize: 16,
-    fontWeight: "900",
-  },
-  inlinePrimaryTextOff: { color: "rgba(15,23,41,.45)" },
-  promptHead: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 10,
-    marginBottom: 10,
-  },
-  promptCopy: { flex: 1, minWidth: 0 },
-  promptLabel: {
-    color: C.purple,
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 1.2,
-  },
-  refWrap: { position: "relative" },
-  refRemove: {
-    position: "absolute",
-    right: -5,
-    top: -5,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: "rgba(15,23,41,.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,.65)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  disabled: { opacity: 0.48 },
-  pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
-  primaryPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
-  refStrip: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 12,
-    flexWrap: "wrap",
-  },
-  refThumb: {
-    width: 62,
-    height: 62,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: C.hair,
-    backgroundColor: "rgba(15,23,41,.06)",
-  },
-  cancelTaskText: { color: "#C2415A", fontSize: 12, fontWeight: "900" },
-  progressTrack: {
-    width: "100%",
-    height: 8,
-    borderRadius: 99,
-    overflow: "hidden",
-    backgroundColor: "rgba(15,23,41,.10)",
-    marginTop: 18,
-  },
-  progressFill: {
-    height: 8,
-    borderRadius: 99,
-    backgroundColor: C.cyan,
-  },
-  generationPage: {
-    minHeight: 620,
-    paddingTop: 6,
-    gap: 12,
-  },
-  generationHero: {
-    borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,.84)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.16)",
-    padding: 18,
-  },
-  generationKicker: {
-    color: C.purple,
-    fontSize: 10,
-    fontWeight: "900",
-    marginBottom: 6,
-  },
-  generationTitle: {
-    color: C.ink,
-    fontSize: 24,
-    lineHeight: 31,
-    fontWeight: "900",
-  },
-  generationSub: {
-    color: C.muted,
-    fontSize: 12,
-    lineHeight: 19,
-    fontWeight: "700",
-    marginTop: 6,
-  },
-  generationTip: {
-    color: "rgba(15,23,41,.52)",
-    fontSize: 11,
-    lineHeight: 17,
-    fontWeight: "700",
-    marginTop: 6,
-  },
-  generationProgressCard: {
-    minHeight: 260,
-    borderRadius: 26,
-    backgroundColor: "rgba(255,255,255,.76)",
-    borderWidth: 1,
-    borderColor: "rgba(61,90,254,.12)",
-    padding: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: C.purple,
-    shadowOpacity: 0.2,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 16 },
-    elevation: 9,
-  },
-  generationRing: {
-    width: 148,
-    height: 148,
-    borderRadius: 74,
-    backgroundColor: "rgba(109,91,255,.10)",
-    borderWidth: 3,
-    borderColor: "rgba(61,90,254,.50)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 22,
-  },
-  generationPct: { color: C.ink, fontSize: 34, fontWeight: "900" },
-  generationPctSub: {
-    color: C.muted,
-    fontSize: 11,
-    fontWeight: "900",
-    marginTop: 4,
-  },
-  generationMetaCard: {
-    borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,.72)",
-    borderWidth: 1,
-    borderColor: "rgba(15,23,41,.07)",
-    overflow: "hidden",
-  },
-  generationMetaRow: {
-    minHeight: 48,
-    paddingHorizontal: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(15,23,41,.06)",
-  },
-  generationMetaLabel: { color: C.muted, fontSize: 12, fontWeight: "900" },
-  generationMetaValue: { color: C.ink, fontSize: 13, fontWeight: "900" },
-  generationCancel: {
-    height: 46,
-    borderRadius: 16,
-    backgroundColor: "rgba(209,77,98,.08)",
-    borderWidth: 1,
-    borderColor: "rgba(209,77,98,.12)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
-  warnText: {
-    color: "#C2415A",
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: "800",
-    marginTop: 8,
-  },
-  toolPanelHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  activeEndpointHint: { color: C.purple, fontSize: 11, fontWeight: "900" },
-});
+    modelWarn: {
+      color: t.warn,
+      fontSize: 11,
+      fontWeight: "800",
+      lineHeight: 16,
+      marginTop: 8,
+      marginBottom: 2,
+    },
+    inlinePrimary: {
+      height: 50,
+      borderRadius: 16,
+      backgroundColor: t.accentSolid,
+      borderWidth: 1,
+      borderColor: t.accentGradientBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      marginTop: 0,
+      marginBottom: 0,
+      shadowColor: t.festival ? "#B71C1C" : t.accentStrong,
+      shadowOpacity: 0.3,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 10,
+    },
+    primaryFill: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 15,
+    },
+    inlinePrimaryOff: {
+      backgroundColor: t.festival
+        ? "rgba(230,180,80,.18)"
+        : "rgba(15,23,41,.09)",
+      borderColor: "transparent",
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+    cancelPrimary: {
+      backgroundColor: t.festival ? "rgba(198,40,40,.12)" : "#D14D62",
+    },
+    inlinePrimaryText: {
+      color: t.onAccent,
+      fontSize: 16,
+      fontWeight: "900",
+    },
+    inlinePrimaryTextOff: { color: t.muted },
+    promptHead: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      justifyContent: "space-between",
+      gap: 10,
+      marginBottom: 10,
+    },
+    promptCopy: { flex: 1, minWidth: 0 },
+    promptLabel: {
+      color: t.festival ? t.ink : t.accent,
+      fontSize: t.festival ? 13 : 11,
+      fontWeight: t.festival ? "900" : "800",
+      letterSpacing: t.festival ? 0 : 1.2,
+    },
+    refWrap: { position: "relative" },
+    refRemove: {
+      position: "absolute",
+      right: -5,
+      top: -5,
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: t.festival
+        ? "rgba(120,20,16,.80)"
+        : "rgba(15,23,41,.78)",
+      borderWidth: 1,
+      borderColor: t.festival
+        ? "rgba(246,220,158,.65)"
+        : "rgba(255,255,255,.65)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    disabled: { opacity: 0.48 },
+    pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
+    primaryPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
+    refStrip: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: 12,
+      flexWrap: "wrap",
+    },
+    refThumb: {
+      width: 62,
+      height: 62,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: t.hair,
+      backgroundColor: t.hairSoft,
+    },
+    cancelTaskText: { color: t.dangerText, fontSize: 12, fontWeight: "900" },
+    progressTrack: {
+      width: "100%",
+      height: 8,
+      borderRadius: 99,
+      overflow: "hidden",
+      backgroundColor: t.festival
+        ? "rgba(198,40,40,.12)"
+        : "rgba(15,23,41,.10)",
+      marginTop: 18,
+    },
+    progressFill: {
+      height: 8,
+      borderRadius: 99,
+      overflow: "hidden",
+    },
+    generationPage: {
+      minHeight: 620,
+      paddingTop: 6,
+      gap: 12,
+    },
+    generationHero: {
+      borderRadius: 24,
+      backgroundColor: t.cardBg,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 18,
+      position: "relative",
+      overflow: "hidden",
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.12 : 0,
+      shadowRadius: 24,
+      shadowOffset: { width: 0, height: 12 },
+      elevation: t.festival ? 5 : 0,
+    },
+    generationKicker: {
+      color: t.accent,
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: t.festival ? 2 : 0,
+      marginBottom: 6,
+    },
+    generationTitle: {
+      color: t.ink,
+      fontSize: 24,
+      lineHeight: 31,
+      fontWeight: "900",
+    },
+    generationSub: {
+      color: t.muted,
+      fontSize: 12,
+      lineHeight: 19,
+      fontWeight: "700",
+      marginTop: 6,
+    },
+    generationTip: {
+      color: t.faint,
+      fontSize: 11,
+      lineHeight: 17,
+      fontWeight: "700",
+      marginTop: 6,
+    },
+    generationProgressCard: {
+      minHeight: 260,
+      borderRadius: 26,
+      backgroundColor: t.cardBg,
+      borderWidth: 1,
+      borderColor: t.cardBorder,
+      padding: 22,
+      alignItems: "center",
+      justifyContent: "center",
+      position: "relative",
+      overflow: "hidden",
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.16 : 0.2,
+      shadowRadius: 28,
+      shadowOffset: { width: 0, height: 16 },
+      elevation: 9,
+    },
+    miniLanternLeft: { position: "absolute", left: 16, top: 8 },
+    miniLanternRight: { position: "absolute", right: 16, top: 8 },
+    generationRing: {
+      width: 148,
+      height: 148,
+      borderRadius: 74,
+      backgroundColor: t.ringBg,
+      borderWidth: 3,
+      borderColor: t.ringBorder,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 22,
+    },
+    generationPct: { color: t.ringPct, fontSize: 34, fontWeight: "900" },
+    generationPctSub: {
+      color: t.muted,
+      fontSize: 11,
+      fontWeight: "900",
+      marginTop: 4,
+    },
+    generationMetaCard: {
+      borderRadius: 20,
+      backgroundColor: t.panelBg,
+      borderWidth: 1,
+      borderColor: t.panelBorder,
+      overflow: "hidden",
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.07 : 0,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: t.festival ? 3 : 0,
+    },
+    generationMetaRow: {
+      minHeight: 48,
+      paddingHorizontal: 15,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      borderBottomWidth: 1,
+      borderBottomColor: t.divider,
+      borderStyle: t.festival ? "dashed" : "solid",
+    },
+    generationMetaRowLast: { borderBottomWidth: 0 },
+    generationMetaLabel: { color: t.muted, fontSize: 12, fontWeight: "900" },
+    generationMetaValue: { color: t.ink, fontSize: 13, fontWeight: "900" },
+    generationCancel: {
+      height: 46,
+      borderRadius: 16,
+      backgroundColor: t.dangerSoft,
+      borderWidth: 1,
+      borderColor: t.dangerBorder,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+      shadowColor: t.shadow,
+      shadowOpacity: t.festival ? 0.08 : 0,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: t.festival ? 3 : 0,
+    },
+    warnText: {
+      color: t.dangerText,
+      fontSize: 12,
+      lineHeight: 18,
+      fontWeight: "800",
+      marginTop: 8,
+    },
+    toolPanelHead: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    activeEndpointHint: {
+      color: t.festival ? t.faint : t.accent,
+      fontSize: t.festival ? 10 : 11,
+      fontWeight: "900",
+    },
+  });

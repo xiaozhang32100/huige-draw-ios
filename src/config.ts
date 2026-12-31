@@ -14,6 +14,13 @@ export const LEGACY_CONFIG_KEY = "huige-draw-direct-config-v3";
 export const HISTORY_KEY = "huige-draw-history-v3";
 export const MAX_HISTORY = 50;
 
+// 新春主题季节窗口：2027 年春节 2 月 6 日，元宵 2 月 20 日结束。
+// 窗口内默认开启；过完元宵自动关闭（用户仍可在设置里手动打开）。
+export const FESTIVAL_SEASON_END = new Date(2027, 1, 20, 23, 59, 59);
+export function isFestivalSeason(now: Date = new Date()): boolean {
+  return now.getTime() <= FESTIVAL_SEASON_END.getTime();
+}
+
 // 3 个生图接口槽位：每个槽位的 Key 独立存 Keychain。
 // 第 1 个沿用旧键名，保证升级后原 Key 仍能读回。
 export const ENDPOINT_IDS = ["ep-1", "ep-2", "ep-3"] as const;
