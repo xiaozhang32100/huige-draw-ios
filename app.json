@@ -22,15 +22,15 @@
         }
       },
       "icon": "./assets/icon.png",
-      "buildNumber": "20261231.1"
+      "buildNumber": "20261231.2"
     },
     "extra": {
       "eas": {
         "projectId": "22b8fa83-0b79-436f-a751-e3cd58a1a064"
       },
       "appVersion": "0.8.4",
-      "buildNumber": "20261231.1",
-      "buildLabel": "0.8.4 新春主题、连接稳定性修复、配置常驻展开、体积精简"
+      "buildNumber": "20261231.2",
+      "buildLabel": "0.8.4 新春主题、连接修复、配置常驻展开、体积深度精简"
     },
     "icon": "./assets/icon.png",
     "splash": {
