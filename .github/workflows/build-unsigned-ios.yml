@@ -29,6 +29,9 @@ jobs:
       - name: Generate native iOS project
         run: npx expo prebuild --platform ios --clean
 
+      - name: Patch AppIcon (drop 1024 marketing icon)
+        run: bash scripts/patch-appicon.sh
+
       - name: Install CocoaPods
         working-directory: ios
         run: pod install
