@@ -5,7 +5,9 @@ on:
 
 jobs:
   build-ios-unsigned:
-    runs-on: macos-latest
+    # 必须钉死具体版本：macos-latest 在 macOS 14 下线后可能仍解析到失效镜像，
+    # 表现为 job 排队不分配 runner、15 分钟后被取消（2026-11-30 实测）。
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_HUIGE_API_BASE: ${{ secrets.EXPO_PUBLIC_HUIGE_API_BASE }}
