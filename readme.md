@@ -38,7 +38,8 @@ AI 图像创作工作台，采用 Expo / React Native 构建。
 - 图标库由整包导入改为仅按需引入 Ionicons，移除其余 14 套未使用字体（约 3.6MB）
 - 启动图分辨率由 1290×2796 调整为 860×1864（画面内容不变），删除未使用的 Android 自适应图标
 - 体积二次精简（build 20261231.2）：剥离主程序与 React / hermes / ReactNativeDependencies 的符号表（约 8.8MB 原始符号，压缩后 IPA 再减约 1.3MB）；Ionicons 字体子集化到实际使用的 14 个字形（390KB → 5KB）；CI 构建改为按设备尺寸生成 AppIcon 集合、不再打包 1024×1024 marketing 图标（约 4.2MB）
-- 说明：860×1864 启动图与去 1024 图标需原生重编译后才会写入 `Assets.car`，本地重打版仍沿用旧 `Assets.car`；CI 原生构建成功后 IPA 预计约 10MB
+- 最终精简版 IPA **11.4MB**（build 20261231.2）：`Assets.car` 降至 5.88MB（860×1864 启动图、去掉 1024 图标 rendition）、四个二进制符号表已剥离、Ionicons 字体已子集化；相比 0.8.3 的 24.16MB 减少约 12.8MB
+- 下载：GitHub Releases `v0.8.4` 附件 `huige-draw-0.8.4-unsigned.ipa`
 
 ## v0.8.3 · 取消即时生效、多图兼容与 2.6 提速（2026-12）
 
